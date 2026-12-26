@@ -351,6 +351,19 @@ describe('звук страницы', () => {
     expect(state.tracks.map(({ paused }) => paused)).toEqual([true, false]);
   });
 
+  it('повтор после обрыва не включает звук, который участник выключил', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { sound, state } = createPlayer();
+    sound.show(song('a'));
+    await vi.advanceTimersByTimeAsync(2000);
+    sound.setLevel({ isMuted: true });
+    state.tracks[0]!.dispatchEvent(new Event('error'));
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(state.tracks).toHaveLength(1);
+    sound.setLevel({ isMuted: false });
+    expect(state.tracks).toHaveLength(2);
+  });
+
   it('о файле, который не открылся, узнаёт мастер, а модуль пробует снова', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const { sound, state, notices } = createPlayer();

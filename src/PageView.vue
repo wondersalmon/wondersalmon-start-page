@@ -58,6 +58,9 @@ function measureHeight(): number {
   return width > 0 ? Math.max(CANVAS.height, (height / width) * CANVAS.width) : CANVAS.height;
 }
 
+/** Обычный масштаб при прошлом расчёте: меняется только вместе с окном. */
+let lastScale = 0;
+
 /** Вписывает поле в место, которое оставили панели VTTG. */
 function fit(): void {
   const element = scroll.value;
@@ -69,14 +72,19 @@ function fit(): void {
   if (width <= 0 || height <= 0) return;
   const scale = Math.min(width / CANVAS.width, height / CANVAS.height);
   isNarrow.value = !props.isEditing && (width < NARROW || scale < MIN_ZOOM);
+  const isResized = scale !== lastScale;
+  lastScale = scale;
   if (isNarrow.value) {
     zoom.value = 1;
     return;
   }
   // Пока мастер двигает блоки, масштаб не меняется, иначе блок убежал бы из-под мыши.
   const isArranging = props.isEditing && places.value !== null;
+  if (isArranging && !isResized) return;
   const whole = isArranging ? scale : Math.min(scale, height / measureHeight());
-  const next = Math.max(whole, scale * MAX_SHRINK);
+  // Игроку мельче MIN_ZOOM читать трудно, а мастеру предпросмотр нужен целиком.
+  const readable = props.isEditing ? 0 : Math.min(scale, MIN_ZOOM);
+  const next = Math.max(whole, scale * MAX_SHRINK, readable);
   // От масштаба чуть меняются переносы и высота. Без запаса страница могла бы дрожать.
   if (next < zoom.value - 0.0005 || next > zoom.value + 0.01) zoom.value = next;
 }

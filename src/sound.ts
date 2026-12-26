@@ -104,6 +104,8 @@ function createChannel(name: string, api: PageApi, onBlocked: () => void) {
   /** Прежние файлы ещё затихают. */
   const fading = new Set<Track>();
   let retry: ReturnType<typeof setTimeout> | undefined;
+  /** Последняя громкость, о которой просили: с ней идёт и повтор. */
+  let wanted = 0;
   /** О негодном файле говорим один раз, хотя пробуем его снова. */
   let reported = '';
 
@@ -130,6 +132,7 @@ function createChannel(name: string, api: PageApi, onBlocked: () => void) {
   /** Громкость от нуля до единицы. */
   function play(source: string, volume: number): void {
     clearTimeout(retry);
+    wanted = volume;
     const url = source && resolveFile(api, source);
     if (track?.url !== url) leave();
     if (!url) return;
@@ -142,7 +145,7 @@ function createChannel(name: string, api: PageApi, onBlocked: () => void) {
         own.stop();
         track = null;
         clearTimeout(retry);
-        retry = setTimeout(() => play(source, volume), RETRY);
+        retry = setTimeout(() => play(source, wanted), RETRY);
       });
       track = own;
     }
@@ -220,7 +223,11 @@ export function createSound(api: PageApi) {
     /** Кнопка звука. Нажатие, которое сняло запрет, не должно тут же выключить звук. */
     toggle(): void {
       if (!isWaking && !isBlocked.value) setLevel({ isMuted: !level.value.isMuted });
-      else if (isBlocked.value) apply();
+      else if (isBlocked.value) {
+        // Нажатие без мыши и клавиатуры, например из программы чтения с экрана.
+        isBlocked.value = false;
+        apply();
+      }
       isWaking = false;
     },
     stop(): void {
