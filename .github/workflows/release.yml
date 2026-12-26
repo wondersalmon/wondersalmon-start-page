@@ -1,0 +1,53 @@
+name: Релиз
+
+# Запускает метка: npm run release -- 0.2.0, затем git push origin v0.2.0.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  check:
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Метка продолжает main
+        run: git merge-base --is-ancestor origin/main "$GITHUB_SHA"
+      - run: npm ci
+      - name: Собрать архив
+        run: npm run build
+      - name: Сверить версию и взять описание из списка изменений
+        run: node scripts/release.mjs check "$GITHUB_REF_NAME"
+      - name: Опубликовать релиз
+        run: >
+          gh release view "$GITHUB_REF_NAME" ||
+          gh release create "$GITHUB_REF_NAME" dist/wondersalmon-start-page.zip
+          --verify-tag --title "$GITHUB_REF_NAME" --notes-file dist/notes.md
+      - name: Архив в релизе тот же, что собран
+        run: |
+          gh release download "$GITHUB_REF_NAME" --pattern '*.zip' --dir "$RUNNER_TEMP/released"
+          cmp dist/wondersalmon-start-page.zip "$RUNNER_TEMP/released/wondersalmon-start-page.zip"
+      # На main ведёт ссылка на манифест: раньше релиза его обновлять нельзя.
+      - name: Обновить main
+        run: git push origin "$GITHUB_SHA:refs/heads/main"
