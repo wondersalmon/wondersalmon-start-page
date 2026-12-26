@@ -7,6 +7,10 @@ updates:
     groups:
       npm:
         patterns: ['*']
+    ignore:
+      # С TypeScript 7 не запускается vue-tsc. Начнёт — запрет убрать.
+      - dependency-name: typescript
+        update-types: ['version-update:semver-major']
   - package-ecosystem: github-actions
     directory: /
     schedule:
