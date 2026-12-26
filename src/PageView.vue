@@ -11,6 +11,8 @@ import {
   useTemplateRef,
 } from 'vue';
 
+import type { Status } from './crew';
+import Flame from './Flame.vue';
 import { CANVAS, isPart, listBlockIds, listPlaces, type Page, type Place, sortForReading } from './page';
 import PartView from './PartView.vue';
 import { renderRichText } from './richText';
@@ -24,13 +26,18 @@ const MIN_ZOOM = 0.5;
 const props = defineProps<{
   page: Page;
   heroes: readonly Hero[];
+  getStatus: (ownerIds: readonly string[]) => Status;
   resolve: (source: string) => string;
+  /** Этот участник отметил, что готов. */
+  isReady?: boolean;
+  /** Мастер кнопку видит, но не нажимает: отмечаются игроки. */
+  canBeReady?: boolean;
   /** Редактор: кнопки не работают, пустые блоки видны. */
   isEditing?: boolean;
   /** Выделенный в редакторе блок. */
   selectedId?: string | null;
 }>();
-const emit = defineEmits<{ note: [noteId: string] }>();
+const emit = defineEmits<{ note: [noteId: string]; ready: [] }>();
 
 const RichText: FunctionalComponent<{ source: string }> = ({ source }) => renderRichText(source);
 RichText.props = ['source'];
@@ -41,6 +48,18 @@ const zoom = ref(1);
 const isNarrow = ref(false);
 const sheet = ref<'letter' | 'chronicle' | null>(null);
 let sheetOpener: HTMLElement | null = null;
+
+/** Насколько можно уменьшить длинную страницу, чтобы она поместилась без прокрутки. */
+const MAX_SHRINK = 0.7;
+
+/** Высота содержимого в единицах поля. Ширина поля постоянна, поэтому хватает пропорций. */
+function measureHeight(): number {
+  const { width = 0, height = 0 } = canvas.value?.getBoundingClientRect() ?? {};
+  return width > 0 ? Math.max(CANVAS.height, (height / width) * CANVAS.width) : CANVAS.height;
+}
+
+/** Обычный масштаб при прошлом расчёте: меняется только вместе с окном. */
+let lastScale = 0;
 
 /** Вписывает поле в место, которое оставили панели VTTG. */
 function fit(): void {
@@ -53,7 +72,21 @@ function fit(): void {
   if (width <= 0 || height <= 0) return;
   const scale = Math.min(width / CANVAS.width, height / CANVAS.height);
   isNarrow.value = !props.isEditing && (width < NARROW || scale < MIN_ZOOM);
-  zoom.value = isNarrow.value ? 1 : scale;
+  const isResized = scale !== lastScale;
+  lastScale = scale;
+  if (isNarrow.value) {
+    zoom.value = 1;
+    return;
+  }
+  // Пока мастер двигает блоки, масштаб не меняется, иначе блок убежал бы из-под мыши.
+  const isArranging = props.isEditing && places.value !== null;
+  if (isArranging && !isResized) return;
+  const whole = isArranging ? scale : Math.min(scale, height / measureHeight());
+  // Игроку мельче MIN_ZOOM читать трудно, а мастеру предпросмотр нужен целиком.
+  const readable = props.isEditing ? 0 : Math.min(scale, MIN_ZOOM);
+  const next = Math.max(whole, scale * MAX_SHRINK, readable);
+  // От масштаба чуть меняются переносы и высота. Без запаса страница могла бы дрожать.
+  if (next < zoom.value - 0.0005 || next > zoom.value + 0.01) zoom.value = next;
 }
 
 let observer: ResizeObserver | undefined;
@@ -61,6 +94,7 @@ onMounted(() => {
   fit();
   observer = new ResizeObserver(fit);
   if (scroll.value) observer.observe(scroll.value);
+  if (canvas.value) observer.observe(canvas.value);
 });
 onUnmounted(() => observer?.disconnect());
 
@@ -96,18 +130,22 @@ const Parts: FunctionalComponent<{ of: readonly string[] }> = ({ of }) =>
         id,
         page: props.page,
         heroes: props.heroes,
+        getStatus: props.getStatus,
         getImage,
+        isReady: props.isReady ?? false,
+        canBeReady: props.canBeReady ?? false,
         isEditing: props.isEditing ?? false,
         'data-part': id,
         class: { 'stp-part--selected': props.isEditing && props.selectedId === id },
         onBroken: (url: string) => void broken.add(url),
         onNote: (noteId: string) => emit('note', noteId),
+        onReady: () => emit('ready'),
         onSheet: openSheet,
       }),
     );
 Parts.props = ['of'];
 
-const ACTIONS = ['journal', 'chronicle', 'wait'];
+const ACTIONS = ['ready', 'journal', 'chronicle', 'wait'];
 
 function openSheet(name: 'letter' | 'chronicle'): void {
   sheetOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -168,6 +206,7 @@ defineExpose({
         :style="{ zoom, minHeight: bottom > CANVAS.height ? `${bottom}px` : undefined }"
         @load.capture="measureBottom"
       >
+        <Flame v-if="page.preset === 'campfire' && !isNarrow" />
         <div v-if="places && isNarrow" class="stp-flow"><Parts :of="readingIds" /></div>
         <template v-else-if="places">
           <div v-if="page.preset === 'book'" class="stp-spread stp-spread--bare">
@@ -211,6 +250,15 @@ defineExpose({
             <Parts :of="['letter', 'goals', 'party']" />
             <div class="stp-actions"><Parts :of="ACTIONS" /></div>
           </div>
+        </div>
+
+        <div v-else-if="page.preset === 'campfire'" class="stp-camp">
+          <div class="stp-camp__side"><Parts :of="['title', 'story', ...extraIds]" /></div>
+          <div class="stp-camp__hub">
+            <Parts :of="['party']" />
+            <div class="stp-actions"><Parts :of="ACTIONS" /></div>
+          </div>
+          <div class="stp-camp__side"><Parts :of="['goals', 'letter']" /></div>
         </div>
 
         <div v-else class="stp-column">

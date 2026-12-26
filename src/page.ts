@@ -1,4 +1,4 @@
-export const PRESETS = ['poster', 'desk', 'book', 'column'] as const;
+export const PRESETS = ['poster', 'desk', 'book', 'column', 'campfire'] as const;
 export const BUTTON_ACTIONS = ['note', 'link'] as const;
 /** Части, которые есть на каждой странице. Лишние мастер скрывает. */
 export const PARTS = [
@@ -7,6 +7,7 @@ export const PARTS = [
   'goals',
   'letter',
   'party',
+  'ready',
   'journal',
   'chronicle',
   'wait',
@@ -22,6 +23,16 @@ const MAX_Y = 5000;
 
 export type Preset = (typeof PRESETS)[number];
 export type Part = (typeof PARTS)[number];
+
+/** Звук страницы: два файла играют по кругу одновременно. Громкость — в процентах. */
+export interface PageSound {
+  /** Путь файла мира или адрес http(s). */
+  music: string;
+  musicVolume: number;
+  /** Фоновый звук: треск костра, дождь, шум таверны. */
+  ambience: string;
+  ambienceVolume: number;
+}
 
 /** Что открывает кнопка. */
 export interface ButtonFields {
@@ -99,10 +110,15 @@ export interface Page {
   goals: string;
   letter: string;
   partyTitle: string;
+  /** Показывать под героями, кто из игроков в сети. */
+  hasPresence: boolean;
+  /** Надпись на кнопке, которой игрок отмечает готовность. */
+  ready: string;
   journal: ButtonFields;
   wait: string;
   /** Прошлые встречи, новые сверху. */
   chronicle: ChronicleEntry[];
+  sound: PageSound;
   hidden: Part[];
   extras: Extra[];
   /** Своя расстановка пресета. Нет её — блоки стоят, как задумано в пресете. */
@@ -114,6 +130,7 @@ export const PRESET_NAMES: Record<Preset, string> = {
   desk: 'Стол',
   book: 'Книга',
   column: 'Колонка',
+  campfire: 'Костёр',
 };
 
 export const PART_NAMES: Record<Part, string> = {
@@ -122,6 +139,7 @@ export const PART_NAMES: Record<Part, string> = {
   goals: 'Цели',
   letter: 'Письмо',
   party: 'Герои',
+  ready: 'Готовность',
   journal: 'Кнопка журнала',
   chronicle: 'Хроника',
   wait: 'Строка ожидания',
@@ -178,6 +196,21 @@ function readButton(value: unknown): ButtonFields {
     target: readText(fields.target, MAX_ADDRESS),
   };
 }
+
+/** У страниц, сохранённых до появления звука, его нет: они молчат. */
+function parseSound(value: unknown): PageSound {
+  const fields = readFields(value);
+  return {
+    music: readText(fields.music, MAX_ADDRESS),
+    musicVolume: readNumber(fields.musicVolume, 0, 100, 60),
+    ambience: readText(fields.ambience, MAX_ADDRESS),
+    ambienceVolume: readNumber(fields.ambienceVolume, 0, 100, 60),
+  };
+}
+
+export const hasSound = (sound: PageSound): boolean =>
+  (sound.music !== '' && sound.musicVolume > 0) ||
+  (sound.ambience !== '' && sound.ambienceVolume > 0);
 
 function parseExtra(value: unknown): Extra | null {
   if (!isFields(value)) return null;
@@ -261,6 +294,11 @@ export function parsePage(value: unknown): Page | null {
 
   const story = readFields(value.story);
   const extras = parseExtras(value.extras);
+  const layouts = parseLayouts(value.layouts, extras);
+  const hidden = [...readList(value.hidden, 100)];
+  // Страницу расставили до появления готовности: новая кнопка легла бы поверх блоков.
+  if (value.ready === undefined && Object.keys(layouts).length > 0) hidden.push('ready');
+
   return {
     id: readText(value.id, 80) || createId(),
     title: readText(value.title, MAX_LINE) || 'Без названия',
@@ -278,15 +316,18 @@ export function parsePage(value: unknown): Page | null {
     goals: readText(value.goals, MAX_TEXT),
     letter: readText(value.letter, MAX_TEXT),
     partyTitle: readText(value.partyTitle, MAX_LINE),
+    hasPresence: value.hasPresence !== false,
+    ready: typeof value.ready === 'string' ? readText(value.ready, MAX_LINE) : 'Я готов',
     journal: readButton(value.journal),
     wait: readText(value.wait, MAX_LINE),
     chronicle: readList(value.chronicle, MAX_CHRONICLE).filter(isFields).map((entry) => ({
       title: readText(entry.title, MAX_LINE),
       text: readText(entry.text, MAX_TEXT),
     })),
-    hidden: PARTS.filter((part) => readList(value.hidden, 100).includes(part)),
+    sound: parseSound(value.sound),
+    hidden: PARTS.filter((part) => hidden.includes(part)),
     extras,
-    layouts: parseLayouts(value.layouts, extras),
+    layouts,
   };
 }
 
@@ -311,6 +352,7 @@ export function toPlayerPage(source: Page): Page {
     goals: isHidden('goals') ? '' : page.goals,
     letter: isHidden('letter') ? '' : page.letter,
     partyTitle: isHidden('party') ? '' : page.partyTitle,
+    ready: isHidden('ready') ? '' : page.ready,
     journal: isHidden('journal') ? readButton(null) : page.journal,
     wait: isHidden('wait') ? '' : page.wait,
     chronicle: isHidden('chronicle') ? [] : page.chronicle,

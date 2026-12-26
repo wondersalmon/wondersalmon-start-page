@@ -14,6 +14,7 @@ const LOOKS: Record<Preset, { background: string; accent: string }> = {
   desk: { background: 'wood', accent: '#d4a24e' },
   book: { background: 'hills', accent: '#e0705c' },
   column: { background: 'stars', accent: '#7fc4c9' },
+  campfire: { background: 'forest', accent: '#d4a24e' },
 };
 
 /** Меняет пресет. Фон и цвет меняет вместе с ним, только если мастер их не трогал. */

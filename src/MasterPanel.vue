@@ -3,14 +3,22 @@ import { computed, onMounted, ref, shallowRef, watch } from 'vue';
 
 import { reportFailure } from './shared/report';
 import type { PageApi, SceneSummary } from './api';
+import type { Crew } from './crew';
 import type { Library } from './library';
 import type { Screen } from './screen';
 
-const props = defineProps<{ api: PageApi; screen: Screen; library: Library }>();
+const props = defineProps<{ api: PageApi; screen: Screen; library: Library; crew: Crew }>();
 
 const { announced, published, isFolded } = props.screen;
 const isBusy = ref(false);
 const scenes = shallowRef<readonly SceneSummary[]>([]);
+/** Игроки без персонажа на странице не видны, поэтому счёт идёт по людям. */
+const summary = computed(() => {
+  const { online, ready } = props.crew.summary.value;
+  const page = published.value?.page;
+  const isReadyShown = page && page.ready !== '' && !page.hidden.includes('ready');
+  return `Игроков в сети: ${online}${isReadyShown ? `, готовы: ${ready}` : ''}`;
+});
 /** Сцена, которую мастер выбрал в панели. */
 const picked = ref<string | null>(null);
 // У другой страницы своя сцена.
@@ -60,7 +68,7 @@ onMounted(() => {
     @focusin="refresh"
   >
     <template v-if="!announced?.departure">
-      <span>Игроки видят страницу</span>
+      <span>Игроки видят страницу<small>{{ summary }}</small></span>
       <select
         :value="sceneId"
         aria-label="Сцена, на которую перейдут все"

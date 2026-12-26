@@ -10,10 +10,12 @@ export interface Hero {
   name: string;
   /** Пустая строка — портрета нет. */
   portrait: string;
+  /** Кто из участников им управляет. */
+  ownerIds: readonly string[];
 }
 
-/** Адрес картинки для браузера. Пустая строка — показывать нечего. */
-export function resolveImage(api: PageApi, source: string): string {
+/** Адрес картинки или музыки для браузера. Пустая строка — показывать нечего. */
+export function resolveFile(api: PageApi, source: string): string {
   const path = source.trim();
   const builtIn = backgrounds.find(({ id }) => id === path);
   if (builtIn) return builtIn.url;
@@ -35,7 +37,7 @@ export async function loadPage(api: PageApi, file: string): Promise<Page | null>
   for (const delay of [0, 1000, 5000]) {
     if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
     try {
-      const response = await fetch(resolveImage(api, file));
+      const response = await fetch(resolveFile(api, file));
       if (!response.ok) throw new Error(`Сервер ответил ${response.status}`);
       const page = parsePage(await response.json());
       if (page) return page;
@@ -52,10 +54,11 @@ export const listHeroes = (api: PageApi): Hero[] =>
   api.scene
     .getAllActors()
     .filter(({ ownerIds }) => (ownerIds?.length ?? 0) > 0)
-    .map(({ id, name, avatar }) => ({
+    .map(({ id, name, avatar, ownerIds }) => ({
       id,
       name: name || 'Без имени',
-      portrait: resolveImage(api, avatar ?? ''),
+      portrait: resolveFile(api, avatar ?? ''),
+      ownerIds: (ownerIds ?? []).filter((it): it is string => typeof it === 'string'),
     }));
 
 /** Открывает запись журнала. Ссылку открывает сам браузер. */

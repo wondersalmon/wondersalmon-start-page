@@ -1,14 +1,16 @@
-import { h, markRaw } from 'vue';
+import { h, markRaw, watch } from 'vue';
 
 import { withCleanups } from './shared/scope';
 import { addToToolbar } from './shared/toolbar';
 import ToolbarButton from './shared/ToolbarButton.vue';
 import type { PageApi } from './api';
+import { createCrew } from './crew';
 import PageEditor from './editor/PageEditor.vue';
 import { createDrafting } from './drafting';
 import { createLibrary } from './library';
 import type { Page } from './page';
 import { createScreen } from './screen';
+import { createSound } from './sound';
 import StartScreen from './StartScreen.vue';
 
 const SLOT = 'scene:overlay';
@@ -20,13 +22,24 @@ export const startPages = (api: PageApi): (() => void) =>
   withCleanups((onStop) => {
     const screen = createScreen(api);
     onStop(screen.stop);
+    const crew = createCrew(api, screen.announced);
+    onStop(crew.stop);
+    const sound = createSound(api);
+    onStop(sound.stop);
+    onStop(
+      watch(
+        () => screen.shown.value?.page.sound ?? null,
+        (value) => sound.show(value),
+        { immediate: true },
+      ),
+    );
     const library = createLibrary(api);
     const drafting = createDrafting(api, library);
     onStop(drafting.stop);
 
     api.extensions.register({
       slotName: SLOT,
-      component: { inheritAttrs: false, render: () => h(StartScreen, { api, screen, library }) },
+      component: { inheritAttrs: false, render: () => h(StartScreen, { api, screen, library, sound, crew }) },
     });
     onStop(() => api.extensions.unregister(SLOT));
 
@@ -36,7 +49,16 @@ export const startPages = (api: PageApi): (() => void) =>
         // Не через `props`: окно VTTG может сделать их реактивными и развернуть наши ref.
         component: markRaw({
           render: () =>
-            h(PageEditor, { api, library, drafting, screen, initialPageId, onPreview }),
+            h(PageEditor, {
+              api,
+              library,
+              drafting,
+              screen,
+              sound,
+              crew,
+              initialPageId,
+              onPreview,
+            }),
         }),
       });
 

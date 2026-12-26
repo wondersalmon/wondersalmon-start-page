@@ -5,7 +5,7 @@ import type { PageApi } from '../api';
 import { backgrounds } from '../backgrounds';
 import { ACCENTS, applyPreset } from '../looks';
 import { type Page, PRESET_NAMES } from '../page';
-import ImageField from './ImageField.vue';
+import FileField from './FileField.vue';
 
 const props = defineProps<{ api: PageApi; upload: (file: File) => Promise<void> }>();
 /** Черновик: правим его на месте, сохраняет редактор. */
@@ -76,7 +76,7 @@ const ownBackground = computed({
         </button>
       </div>
     </div>
-    <ImageField v-model="ownBackground" :upload="upload" label="Своя картинка для фона" />
+    <FileField v-model="ownBackground" :upload="upload" label="Своя картинка для фона" />
     <label v-if="page.background" class="stp-field">
       <span>Приглушить фон: {{ page.dim }}%</span>
       <input v-model.number="page.dim" type="range" min="0" max="100" step="5" />

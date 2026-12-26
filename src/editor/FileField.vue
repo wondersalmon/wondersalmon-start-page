@@ -1,8 +1,14 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 
-const props = defineProps<{
+const {
+  accept = 'image/*',
+  label,
+  upload,
+} = defineProps<{
   label: string;
+  /** Какие файлы предложит браузер. */
+  accept?: string;
   /** Загружает файл и сам записывает путь: поле могут закрыть раньше, чем придёт ответ. */
   upload: (file: File) => Promise<void>;
 }>();
@@ -14,7 +20,7 @@ async function pick(input: HTMLInputElement): Promise<void> {
   if (!file) return;
 
   isUploading.value = true;
-  await props.upload(file);
+  await upload(file);
   isUploading.value = false;
   input.value = '';
 }
@@ -30,7 +36,7 @@ async function pick(input: HTMLInputElement): Promise<void> {
       {{ isUploading ? 'Загружаем…' : 'Загрузить файл' }}
       <input
         type="file"
-        accept="image/*"
+        :accept="accept"
         :disabled="isUploading"
         @change="pick($event.target as HTMLInputElement)"
       />
