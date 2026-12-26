@@ -2,13 +2,22 @@
 import { computed, onUnmounted, shallowRef } from 'vue';
 
 import type { PageApi } from './api';
+import type { Crew } from './crew';
 import type { Library } from './library';
 import MasterPanel from './MasterPanel.vue';
 import PageView from './PageView.vue';
 import type { Screen } from './screen';
-import { listHeroes, openNote, resolveImage } from './world';
+import type { Sound } from './sound';
+import SoundControl from './SoundControl.vue';
+import { listHeroes, openNote, resolveFile } from './world';
 
-const props = defineProps<{ api: PageApi; screen: Screen; library: Library }>();
+const props = defineProps<{
+  api: PageApi;
+  screen: Screen;
+  library: Library;
+  sound: Sound;
+  crew: Crew;
+}>();
 
 /** Растёт, когда меняется персонаж: имя или портрет могли стать другими. */
 const actorChanges = shallowRef(0);
@@ -36,9 +45,14 @@ const heroes = computed(() => {
         :key="shown.page.id"
         :page="shown.page"
         :heroes="heroes"
-        :resolve="(source) => resolveImage(api, source)"
+        :get-status="crew.getStatus"
+        :is-ready="crew.isReady.value"
+        :can-be-ready="!screen.isGM"
+        :resolve="(source) => resolveFile(api, source)"
         @note="openNote(api, $event)"
+        @ready="crew.toggleReady"
       />
+      <SoundControl v-if="sound.isAudible.value" :sound="sound" />
     </section>
     <div v-if="shown?.isPreview" class="stp-panel">
       <span>Так страницу увидят игроки</span>
@@ -46,14 +60,15 @@ const heroes = computed(() => {
         Вернуться в редактор
       </button>
     </div>
-    <MasterPanel v-else-if="screen.hasPanel.value" :api="api" :screen="screen" :library="library" />
+    <MasterPanel v-else-if="screen.hasPanel.value" :api="api" :screen="screen" :library="library" :crew="crew" />
   </Teleport>
 </template>
 
 <style>
 .stp-screen {
   /* Отступы от панели инструментов и хотбара VTTG: они остаются поверх страницы. */
-  --stp-inset: 16px 24px 120px 76px;
+  --stp-top: 16px;
+  --stp-inset: var(--stp-top) 24px 120px 76px;
 
   position: fixed;
   /* Шапку страница перекрыла бы, а под правой панелью спряталась бы прокрутка. */
@@ -64,17 +79,25 @@ const heroes = computed(() => {
 
 /* У мастера сверху переключатель этажей, а над хотбаром — панель модуля. */
 .stp-screen--master {
-  --stp-inset: 46px 24px 190px 76px;
+  --stp-top: 46px;
+  --stp-inset: var(--stp-top) 24px 190px 76px;
 }
 
 /* На телефоне хотбар VTTG в два ряда. */
 @media (width < 700px) {
   .stp-screen {
-    --stp-inset: 16px 16px 170px 76px;
+    --stp-inset: var(--stp-top) 16px 170px 76px;
   }
 
   .stp-screen--master {
-    --stp-inset: 46px 16px 290px 76px;
+    --stp-inset: var(--stp-top) 16px 290px 76px;
+  }
+}
+
+/* Кнопка звука встаёт над страницей, см. SoundControl.vue. */
+@media (width < 1200px) {
+  .stp-screen:has(> .stp-sound) {
+    --stp-top: 56px;
   }
 }
 
@@ -99,6 +122,11 @@ const heroes = computed(() => {
   border-radius: 8px;
   box-shadow: 0 8px 24px rgb(0 0 0 / 45%);
   transform: translateX(-50%);
+}
+
+.stp-panel small {
+  display: block;
+  font-size: 13px;
 }
 
 .stp-panel :is(button, select) {

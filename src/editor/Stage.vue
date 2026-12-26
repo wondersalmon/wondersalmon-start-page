@@ -3,9 +3,14 @@ import { computed, onUnmounted, ref, useTemplateRef } from 'vue';
 
 import { CANVAS, fitPlace, listPlaces, type Page, type Place, putPlace } from '../page';
 import PageView from '../PageView.vue';
+import type { Status } from '../crew';
 import type { Hero } from '../world';
 
-const props = defineProps<{ heroes: readonly Hero[]; resolve: (source: string) => string }>();
+const props = defineProps<{
+  heroes: readonly Hero[];
+  getStatus: (ownerIds: readonly string[]) => Status;
+  resolve: (source: string) => string;
+}>();
 /** Черновик: правим его на месте, сохраняет редактор. */
 const page = defineModel<Page>({ required: true });
 /** Выделенный блок. */
@@ -135,6 +140,7 @@ function setNumber(key: 'x' | 'y' | 'width', input: HTMLInputElement): void {
       ref="view"
       :page="page"
       :heroes="heroes"
+      :get-status="getStatus"
       :resolve="resolve"
       :selected-id="selectedId"
       is-editing

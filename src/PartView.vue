@@ -2,6 +2,7 @@
 import { computed, type FunctionalComponent } from 'vue';
 
 import seal from './art/seal.webp';
+import type { Status } from './crew';
 import {
   type ButtonFields,
   describeSession,
@@ -19,6 +20,9 @@ const props = defineProps<{
   /** Часть страницы или id добавленного блока. */
   id: string;
   heroes: readonly Hero[];
+  getStatus: (ownerIds: readonly string[]) => Status;
+  isReady: boolean;
+  canBeReady: boolean;
   /** Адрес картинки для браузера, пустая строка — показывать нечего. */
   getImage: (source: string) => string;
   isEditing: boolean;
@@ -26,6 +30,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   broken: [url: string];
   note: [noteId: string];
+  ready: [];
   sheet: [name: 'letter' | 'chronicle'];
 }>();
 
@@ -54,6 +59,7 @@ const isEmpty = computed(() => {
     if (id === 'goals') return goals.value.length === 0;
     if (id === 'letter') return !page.letter.trim();
     if (id === 'chronicle') return page.chronicle.length === 0;
+    if (id === 'ready') return !page.ready;
     if (id === 'wait') return !page.wait;
     return false;
   }
@@ -63,6 +69,41 @@ const isEmpty = computed(() => {
 });
 
 const initialOf = (name: string): string => [...name.trim()][0]?.toUpperCase() ?? '?';
+
+const STATUS_NAMES: Record<Status, string> = { away: 'Не в сети', here: 'В сети', ready: 'Готов' };
+
+/** Отметка под именем героя. Мастер может скрыть и присутствие, и готовность. */
+function findStatus({ ownerIds }: Hero): Status | null {
+  let status = props.getStatus(ownerIds);
+  // Игрокам скрытая кнопка приходит без надписи.
+  const hasReady = props.page.ready !== '' && !props.page.hidden.includes('ready');
+  if (status === 'ready' && !hasReady) status = 'here';
+  return status === 'ready' || props.page.hasPresence ? status : null;
+}
+const cards = computed(() =>
+  props.heroes.map((hero, index) => ({
+    ...hero,
+    status: findStatus(hero),
+    seat: isCampfire.value ? findSeat(index, props.heroes.length) : undefined,
+  })),
+);
+
+/** Столько героев помещается полукругом у огня, остальные встают рядами. */
+const MAX_SEATS = 6;
+const isCampfire = computed(() => props.page.preset === 'campfire');
+/** Место на дуге вокруг огня: доля ширины и отступ сверху. */
+function findSeat(index: number, count: number) {
+  if (count > MAX_SEATS) return undefined;
+  const spread = [0, 80, 130][count - 1] ?? 150;
+  const turn = (seat: number) =>
+    ((270 + (count > 1 ? spread * (seat / (count - 1) - 0.5) : 0)) * Math.PI) / 180;
+  const height = (seat: number) => Math.sin(turn(seat)) * 280;
+  const highest = Math.min(...Array.from({ length: count }, (_, seat) => height(seat)));
+  return {
+    left: `${(50 + Math.cos(turn(index)) * 41).toFixed(1)}%`,
+    top: `${Math.round(height(index) - highest)}px`,
+  };
+}
 
 /** Сколько карточек в ряду: у каждого пресета своя ширина под героев. */
 const columns = computed(() => {
@@ -117,11 +158,17 @@ const columns = computed(() => {
       v-else-if="id === 'party'"
       class="stp-party"
       :style="{ '--stp-columns': columns }"
-      :class="{ 'stp-party--many': heroes.length > 4 }"
+      :class="{ 'stp-party--many': heroes.length > 4, 'stp-party--rows': heroes.length > MAX_SEATS }"
     >
       <h3 v-if="page.partyTitle">{{ page.partyTitle }}</h3>
       <ul v-if="heroes.length > 0">
-        <li v-for="(hero, index) in heroes" :key="hero.id" :data-number="`Герой № ${index + 1}`">
+        <li
+          v-for="(hero, index) in cards"
+          :key="hero.id"
+          :class="{ 'stp-party__away': hero.status === 'away' }"
+          :style="hero.seat"
+          :data-number="`Герой № ${index + 1}`"
+        >
           <div>
             <img
               v-if="hero.portrait && getImage(hero.portrait)"
@@ -133,12 +180,29 @@ const columns = computed(() => {
             <span v-else class="stp-party__initial" aria-hidden="true">{{
               initialOf(hero.name)
             }}</span>
-            <b>{{ hero.name }}</b>
+            <b>
+              {{ hero.name }}
+              <small v-if="hero.status" class="stp-status" :class="`stp-status--${hero.status}`">{{
+                STATUS_NAMES[hero.status]
+              }}</small>
+            </b>
           </div>
         </li>
       </ul>
       <p v-else>Героев пока нет</p>
     </section>
+
+    <button
+      v-else-if="id === 'ready'"
+      type="button"
+      class="stp-button stp-ready"
+      :aria-pressed="isReady"
+      :aria-disabled="!canBeReady"
+      :title="canBeReady || isEditing ? undefined : 'Отмечаются игроки'"
+      @click="canBeReady && emit('ready')"
+    >
+      {{ page.ready || 'Я готов' }}{{ isReady ? ' ✓' : '' }}
+    </button>
 
     <button
       v-else-if="id === 'chronicle'"

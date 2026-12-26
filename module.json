@@ -2,7 +2,7 @@
   "id": "wondersalmon-start-page",
   "name": "Стартовые страницы",
   "version": "0.1.0",
-  "description": "Стартовая страница кампании или ваншота: мастер собирает её из готовых видов и своих блоков, показывает игрокам и сам переводит всех на карту.",
+  "description": "Стартовая страница кампании или ваншота: мастер собирает её из готовых видов и своих блоков, включает музыку, показывает игрокам и сам переводит всех на карту.",
   "icon": "tabler:layout-dashboard",
   "author": "wondersalmon",
   "manifest": "https://raw.githubusercontent.com/wondersalmon/wondersalmon-start-page/main/module.json",
@@ -10,7 +10,7 @@
   "language": "ru",
   "compatibility": { "minimum": "1.0.137" },
   "apiVersion": 2,
-  "permissions": ["settings", "notifications", "modals", "assets", "scene-write"],
+  "permissions": ["settings", "notifications", "modals", "assets", "scene-write", "socket"],
   "settings": [
     {
       "key": "published",

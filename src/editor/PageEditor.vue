@@ -20,11 +20,14 @@ import {
   removeExtra,
   toPlayerPage,
 } from '../page';
+import type { Crew } from '../crew';
 import type { Screen } from '../screen';
+import type { Sound } from '../sound';
 import { templates } from '../templates';
-import { listHeroes, resolveImage } from '../world';
+import { listHeroes, resolveFile } from '../world';
 import BlockForm from './BlockForm.vue';
 import LookForm from './LookForm.vue';
+import SoundForm from './SoundForm.vue';
 import Stage from './Stage.vue';
 
 const props = defineProps<{
@@ -32,6 +35,8 @@ const props = defineProps<{
   library: Library;
   drafting: Drafting;
   screen: Screen;
+  sound: Sound;
+  crew: Crew;
   /** Какую страницу открыть сразу. */
   initialPageId: string | null;
   /** Закрывает редактор и показывает страницу на весь экран. */
@@ -145,6 +150,7 @@ const problems = computed(() =>
     : [],
 );
 const heroes = computed(() => listHeroes(props.api));
+const getStatus = (ownerIds: readonly string[]) => props.crew.getStatus(ownerIds);
 const isPublished = computed(
   () => published.value !== null && published.value.page.id === draft.value?.id,
 );
@@ -211,7 +217,7 @@ void run('Страницы не загрузились', async () => {
     </p>
 
     <p v-if="!draft && !isBusy" class="stp-empty">
-      Страниц пока нет. Начните с заготовки: «Кампания» или «Ваншот».
+      Страниц пока нет. Начните с заготовки: «Кампания», «Ваншот» или «Привал».
     </p>
 
     <div v-if="draft" class="stp-work">
@@ -223,6 +229,15 @@ void run('Страницы не загрузились', async () => {
             v-model="draft"
             :api="api"
             :upload="(file) => drafting.uploadImage(file, draft!.id, null)"
+          />
+        </details>
+        <details class="stp-section">
+          <summary>Звук</summary>
+          <SoundForm
+            :key="draft.id"
+            v-model="draft"
+            :sound="sound"
+            :upload="(file, field) => drafting.uploadSound(file, draft!.id, field)"
           />
         </details>
 
@@ -332,7 +347,8 @@ void run('Страницы не загрузились', async () => {
           v-model="draft"
           v-model:selected="selectedId"
           :heroes="heroes"
-          :resolve="(source) => resolveImage(api, source)"
+          :get-status="getStatus"
+          :resolve="(source) => resolveFile(api, source)"
         />
 
         <ul v-if="problems.length > 0" class="stp-problems">
@@ -384,7 +400,7 @@ void run('Страницы не загрузились', async () => {
           <button
             type="button"
             class="stp-action"
-            title="Картинки в файл не попадают"
+            title="Картинки и звук в файл не попадают"
             @click="exportPage(draft)"
           >
             В файл

@@ -13,6 +13,7 @@ import {
   listPlaces,
   type Page,
   PARTS,
+  PRESETS,
   parseGoals,
   parsePage,
   putPlace,
@@ -24,7 +25,7 @@ import { renderRichText } from '../src/richText';
 import { createScreen } from '../src/screen';
 import { startPages } from '../src/startPage';
 import { templates } from '../src/templates';
-import { resolveImage } from '../src/world';
+import { resolveFile } from '../src/world';
 import type { SettingValue } from '../src/shared/vttg';
 import { createApi } from './fakeApi';
 
@@ -164,6 +165,7 @@ describe('данные страницы', () => {
       preset: 'desk',
       accent: 'red; background: url(x)',
       dim: 900,
+      ready: 'Готов',
       hidden: ['goals', 'чужое'],
       extras: [{ kind: 'script' }, null, { kind: 'text', id: 'title', text: 5 }, { kind: 'divider', id: 'a' }],
       layouts: {
@@ -246,6 +248,7 @@ describe('данные страницы', () => {
       subtitle: 'секрет главы',
       partyTitle: 'секрет отряда',
       wait: 'секрет ожидания',
+      ready: 'секрет готовности',
       journal: { label: 'секрет', action: 'note', target: 'секрет' },
       session: 7,
       hidden: [...PARTS],
@@ -275,6 +278,13 @@ describe('данные страницы', () => {
     const at = (id: string, x: number, y: number) => ({ id, x, y, width: 100 });
     const places = [at('низ', 0, 400), at('справа', 700, 0), at('слева', 0, 10)];
     expect(sortForReading(places).map(({ id }) => id)).toEqual(['слева', 'справа', 'низ']);
+  });
+
+  it('в старую страницу со своей расстановкой кнопка готовности не лезет', () => {
+    const { ready: _, ...old } = adventure();
+    const layouts = { poster: [{ id: 'title', x: 0, y: 0, width: 300 }] };
+    expect(parsePage({ ...old, layouts })!.hidden).toContain('ready');
+    expect(parsePage(old)!.hidden).not.toContain('ready');
   });
 
   it('новый вид меняет фон и цвет, только если мастер их не трогал', () => {
@@ -307,10 +317,10 @@ describe('разметка текста', () => {
 
 it('картинка: файл мира, адрес сайта и чужая схема', () => {
   const { api } = createTable();
-  expect(resolveImage(api, 'maps/a.webp')).toBe('/world/maps/a.webp');
-  expect(resolveImage(api, 'https://ttg.club/a.png')).toBe('https://ttg.club/a.png');
-  expect(resolveImage(api, 'data:text/html,x')).toBe('');
-  expect(resolveImage(api, 'hills')).toContain('hills.webp');
+  expect(resolveFile(api, 'maps/a.webp')).toBe('/world/maps/a.webp');
+  expect(resolveFile(api, 'https://ttg.club/a.png')).toBe('https://ttg.club/a.png');
+  expect(resolveFile(api, 'data:text/html,x')).toBe('');
+  expect(resolveFile(api, 'hills')).toContain('hills.webp');
 });
 
 describe('страница у игрока', () => {
@@ -602,6 +612,7 @@ describe('страница у игрока', () => {
     const button = (label: string, target: string) => ({ ...createExtra('button'), label, target });
     const page = {
       ...adventure(),
+      hidden: ['ready'],
       extras: [button('Запись', 'note-1'), button('Тайна', 'note-2'), button('Пустая', '')],
     };
     const table = createTable({ isGM: false, settings: { published: publishedAs(page) } });
@@ -637,7 +648,7 @@ describe('страница у игрока', () => {
     expect(find('.stp-sheet')!.textContent).toContain('Взяли замок');
   });
 
-  it.each(['poster', 'desk', 'book', 'column'])('пресет %s показывает все видимые части', async (preset) => {
+  it.each(PRESETS)('пресет %s показывает все видимые части', async (preset) => {
     const page = {
       ...adventure(),
       preset,
@@ -649,7 +660,7 @@ describe('страница у игрока', () => {
     await start(createTable({ isGM: false, settings }));
     const parts = [...findScreen()!.querySelectorAll<HTMLElement>('[data-part]')];
     expect(parts.map(({ dataset }) => dataset.part).sort()).toEqual(
-      ['title', 'story', 'goals', 'letter', 'party', 'chronicle', 'wait', 'own'].sort(),
+      ['title', 'story', 'goals', 'letter', 'party', 'ready', 'chronicle', 'wait', 'own'].sort(),
     );
   });
 
@@ -819,7 +830,7 @@ describe('редактор мастера', () => {
     await editor.findAll('.stp-blocks__name')[1]!.trigger('click');
     await press('Новая встреча');
     expect(editor.get('.stp-stage').text()).toContain('Встреча 2');
-    await editor.findAll('.stp-blocks__name')[6]!.trigger('click');
+    await editor.findAll('.stp-blocks__name')[PARTS.indexOf('chronicle')]!.trigger('click');
     expect(editor.get('.stp-entry').text()).toContain('Встреча 1');
   });
 
@@ -902,7 +913,7 @@ describe('редактор мастера', () => {
       let finish = () => {};
       table.api.assets.upload = () =>
         new Promise((resolve) => (finish = () => resolve({ relativePath: 'start-pages/a.webp' })));
-      const input = editor.findAll('.stp-side input[type="file"]').at(-1)!;
+      const input = editor.findAll('.stp-side input[accept="image/*"]').at(-1)!;
       const files = [new File(['x'], 'фон.png', { type: 'image/png' })];
       Object.defineProperty(input.element, 'files', { value: files });
       await input.trigger('change');

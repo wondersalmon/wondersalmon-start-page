@@ -74,26 +74,38 @@ export function createDrafting(api: PageApi, library: Library) {
     if (draft.value?.id === pageId) select(library.pages.value[0]?.id ?? null);
   }
 
-  /** Записывает картинку туда, откуда начали загрузку, даже если мастер уже ушёл оттуда. */
-  function placeImage(pageId: string, blockId: string | null, source: string): boolean {
+  /** Записывает файл туда, откуда начали загрузку, даже если мастер уже ушёл оттуда. */
+  function placeFile(pageId: string, put: (page: Page) => boolean): boolean {
     const isOpen = draft.value?.id === pageId;
     const stored = library.find(pageId);
     const page = isOpen ? draft.value : stored && copyPage(stored);
-    if (!page) return false;
-
-    if (blockId === null) {
-      page.background = source;
-    } else {
-      const extra = page.extras.find(({ id }) => id === blockId);
-      if (extra?.kind !== 'image') return false;
-      extra.src = source;
-    }
+    if (!page || !put(page)) return false;
     if (!isOpen) {
       library
         .save(page)
         .catch((error: unknown) => reportFailure(api, 'Страница не сохранилась', error));
     }
     return true;
+  }
+
+  /** Загружает файл в мир и передаёт его путь в `put`. */
+  async function upload(
+    file: File,
+    pageId: string,
+    kind: 'Картинка' | 'Запись',
+    put: (page: Page, source: string) => boolean,
+  ): Promise<void> {
+    // Своё имя: в исходном бывают кириллица и пробелы, а одинаковые затёрли бы друг друга.
+    const fallback = kind === 'Картинка' ? 'png' : 'mp3';
+    const extension = /\.([a-z\d]{2,5})$/i.exec(file.name)?.[1]?.toLowerCase() ?? fallback;
+    try {
+      const { relativePath } = await api.assets.upload(FOLDER, `${createId()}.${extension}`, file);
+      if (!placeFile(pageId, (page) => put(page, relativePath))) {
+        api.notifications.info(`${kind} не понадобилась`, 'Блок или страницу уже удалили');
+      }
+    } catch (error) {
+      reportFailure(api, `${kind} не загрузилась`, error);
+    }
   }
 
   return {
@@ -103,18 +115,22 @@ export function createDrafting(api: PageApi, library: Library) {
     select,
     remove,
     /** `blockId` — картинка блока, `null` — фон страницы. */
-    async uploadImage(file: File, pageId: string, blockId: string | null): Promise<void> {
-      // Своё имя: в исходном бывают кириллица и пробелы, а одинаковые затёрли бы друг друга.
-      const extension = /\.([a-z\d]{2,5})$/i.exec(file.name)?.[1]?.toLowerCase() ?? 'png';
-      try {
-        const { relativePath } = await api.assets.upload(FOLDER, `${createId()}.${extension}`, file);
-        if (!placeImage(pageId, blockId, relativePath)) {
-          api.notifications.info('Картинка не понадобилась', 'Блок или страницу уже удалили');
+    uploadImage: (file: File, pageId: string, blockId: string | null) =>
+      upload(file, pageId, 'Картинка', (page, source) => {
+        if (blockId === null) {
+          page.background = source;
+          return true;
         }
-      } catch (error) {
-        reportFailure(api, 'Картинка не загрузилась', error);
-      }
-    },
+        const extra = page.extras.find(({ id }) => id === blockId);
+        if (extra?.kind !== 'image') return false;
+        extra.src = source;
+        return true;
+      }),
+    uploadSound: (file: File, pageId: string, field: 'music' | 'ambience') =>
+      upload(file, pageId, 'Запись', (page, source) => {
+        page.sound[field] = source;
+        return true;
+      }),
     stop(): void {
       void flush();
       scope.stop();

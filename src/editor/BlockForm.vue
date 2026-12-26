@@ -4,7 +4,7 @@ import { computed } from 'vue';
 import type { PageApi } from '../api';
 import { type Page, startNextSession } from '../page';
 import ButtonForm from './ButtonForm.vue';
-import ImageField from './ImageField.vue';
+import FileField from './FileField.vue';
 
 const props = defineProps<{
   api: PageApi;
@@ -75,8 +75,18 @@ function setSession(value: string): void {
         <span>Заголовок</span>
         <input v-model="page.partyTitle" type="text" maxlength="200" />
       </label>
+      <label class="stp-check">
+        <input v-model="page.hasPresence" type="checkbox" />
+        Показывать, кто в сети
+      </label>
       <p class="stp-hint">Персонажи, которыми управляют игроки. Список обновляется сам.</p>
     </template>
+
+    <label v-else-if="id === 'ready'" class="stp-field">
+      <span>Надпись на кнопке</span>
+      <input v-model="page.ready" type="text" maxlength="200" />
+      <small>Отмечается каждый игрок сам. «Показать заново» и перевод на карту снимают отметки</small>
+    </label>
 
     <ButtonForm v-else-if="id === 'journal'" v-model="page.journal" :api="api" />
 
@@ -118,7 +128,7 @@ function setSession(value: string): void {
         <small>**жирный**, *курсив*, ## подзаголовок, «- » список, [ссылка](https://…)</small>
       </label>
       <template v-else-if="extra.kind === 'image'">
-        <ImageField v-model="extra.src" :upload="upload" label="Картинка" />
+        <FileField v-model="extra.src" :upload="upload" label="Картинка" />
         <label class="stp-field">
           <span>Подпись</span>
           <input v-model="extra.caption" type="text" maxlength="200" />
