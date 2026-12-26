@@ -20,7 +20,7 @@
   "devDependencies": {
     "@types/node": "26.6.12",
     "@vitejs/plugin-vue": "6.1.2",
-    "@vue/test-utils": "2.4.11",
+    "@vue/test-utils": "2.6.0",
     "fflate": "0.8.4",
     "happy-dom": "21.0.4",
     "typescript": "5.9.3",
