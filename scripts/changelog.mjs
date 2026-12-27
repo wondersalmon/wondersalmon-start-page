@@ -3,8 +3,26 @@ import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 
 export const UNRELEASED = 'Не выпущено';
-export const GROUPS = ['Новое', 'Изменения и улучшения', 'Исправления', 'Убрано'];
+/** Разделы Keep a Changelog: их же проверяет vttg-dev publish-check. */
+export const GROUPS = [
+  'Добавлено',
+  'Изменено',
+  'Устарело',
+  'Удалено',
+  'Исправлено',
+  'Безопасность',
+];
 export const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+
+/** Заголовок выпущенной версии: `1.2.3 — 2026-01-31`. `null` — он написан иначе. */
+function readVersion(title) {
+  const [version, date, ...rest] = title.split(' — ');
+  if (!VERSION.test(version) || rest.length > 0) return null;
+  // Date сдвинул бы 31 февраля на март, поэтому сверяем с исходным текстом.
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(date ?? '') ? new Date(`${date}T00:00:00Z`) : null;
+  const isReal = day && !Number.isNaN(day.getTime()) && day.toISOString().startsWith(date);
+  return isReal ? { version, date } : null;
+}
 
 /** Меньше нуля, если `a` старше `b`. */
 export function compareVersions(a, b) {
@@ -32,21 +50,22 @@ function findSectionProblems({ title, body }) {
   const groups = [];
   let items = 0;
   const closeGroup = () => {
-    if (groups.length > 0 && items === 0) problems.push(`«${title}»: в «${groups.at(-1)}» нет пунктов`);
+    if (groups.length > 0 && items === 0)
+      problems.push(`«${title}»: в «${groups.at(-1)}» нет пунктов`);
   };
   for (const line of body.split('\n')) {
     if (line.trim() === '') continue;
     if (line.startsWith('### ')) {
       closeGroup();
       const name = line.slice(4).trim();
-      if (!GROUPS.includes(name)) problems.push(`«${title}»: неизвестная группа «${name}»`);
+      if (!GROUPS.includes(name)) problems.push(`«${title}»: неизвестный раздел «${name}»`);
       else if (groups.some((it) => GROUPS.indexOf(it) >= GROUPS.indexOf(name))) {
-        problems.push(`«${title}»: группа «${name}» повторяется или стоит не по порядку`);
+        problems.push(`«${title}»: раздел «${name}» повторяется или стоит не по порядку`);
       }
       groups.push(name);
       items = 0;
     } else if (groups.length === 0) {
-      problems.push(`«${title}»: текст вне группы: ${line}`);
+      problems.push(`«${title}»: текст вне раздела: ${line}`);
     } else if (/^- \*\*[^*]+:\*\* \S.*[.!?)]$/.test(line)) items += 1;
     else problems.push(`«${title}»: пункт не в виде «- **Название:** Текст.»: ${line}`);
   }
@@ -65,11 +84,12 @@ export function findProblems(text) {
   if (first?.title !== UNRELEASED) problems.push(`Первым должен идти раздел «${UNRELEASED}»`);
   const versions = first?.title === UNRELEASED ? rest : sections;
   versions.forEach(({ title, body }, index) => {
-    if (!VERSION.test(title)) problems.push(`«${title}» — не версия вида 1.2.3`);
+    const current = readVersion(title);
+    if (!current) problems.push(`«${title}» — не версия с датой вида «1.2.3 — 2026-01-31»`);
     else if (!body) problems.push(`«${title}»: пустой раздел`);
-    const newer = versions[index - 1]?.title;
-    if (newer && VERSION.test(newer) && VERSION.test(title) && compareVersions(newer, title) <= 0) {
-      problems.push(`«${title}» должна стоять выше «${newer}»`);
+    const newer = index > 0 ? readVersion(versions[index - 1].title) : null;
+    if (newer && current && compareVersions(newer.version, current.version) <= 0) {
+      problems.push(`«${title}» должна стоять выше «${newer.version}»`);
     }
   });
   return problems;
@@ -77,22 +97,24 @@ export function findProblems(text) {
 
 /** Описание релиза: текст раздела этой версии. */
 export function notesFor(text, version) {
-  const section = readSections(text).find(({ title }) => title === version);
+  const section = readSections(text).find(({ title }) => readVersion(title)?.version === version);
   if (!section?.body) throw new Error(`В CHANGELOG.md нет описания версии ${version}`);
   return `${section.body}\n`;
 }
 
-/** Превращает «Не выпущено» в раздел версии и оставляет над ним пустой. */
-export function closeUnreleased(text, version) {
+/** Превращает «Не выпущено» в раздел версии с датой `2026-01-31` и оставляет над ним пустой. */
+export function closeUnreleased(text, version, date) {
   const [first] = readSections(text);
   if (first?.title !== UNRELEASED || !first.body) {
     throw new Error(`В разделе «${UNRELEASED}» нет ни одного пункта: выпускать нечего`);
   }
-  return text.replace(/^## .*$/m, () => `## ${UNRELEASED}\n\n## ${version}`);
+  return text.replace(/^## .*$/m, () => `## ${UNRELEASED}\n\n## ${version} — ${date}`);
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  const problems = findProblems(await readFile(new URL('../CHANGELOG.md', import.meta.url), 'utf8'));
+  const problems = findProblems(
+    await readFile(new URL('../CHANGELOG.md', import.meta.url), 'utf8'),
+  );
   for (const problem of problems) console.error(problem);
   if (problems.length > 0) process.exitCode = 1;
   else console.log('CHANGELOG.md: всё по правилам');

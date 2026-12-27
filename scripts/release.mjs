@@ -19,6 +19,13 @@ const fail = (message) => {
 const downloadOf = ({ id, download }, version) =>
   `${download.slice(0, download.indexOf('/releases/'))}/releases/download/v${version}/${id}.zip`;
 
+/** Сегодня по местному времени, вида 2026-01-31. */
+function today() {
+  const now = new Date();
+  const parts = [now.getFullYear(), now.getMonth() + 1, now.getDate()];
+  return parts.map((it) => String(it).padStart(2, '0')).join('-');
+}
+
 /** Меняет одно строковое поле, не трогая остальной текст файла. */
 function setField(text, key, from, to) {
   const [before, after] = [from, to].map((value) => `"${key}": ${JSON.stringify(value)}`);
@@ -40,7 +47,7 @@ async function prepare(version) {
   const order = compareVersions(version, manifest.version);
   if (order < 0 || (order === 0 && !isFirst)) fail(`Версия должна быть больше ${manifest.version}`);
 
-  const changelog = closeUnreleased(await read('CHANGELOG.md'), version);
+  const changelog = closeUnreleased(await read('CHANGELOG.md'), version, today());
   const problems = findProblems(changelog);
   if (problems.length > 0) fail(problems.join('\n'));
 
