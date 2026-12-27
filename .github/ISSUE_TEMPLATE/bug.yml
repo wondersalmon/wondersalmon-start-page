@@ -1,6 +1,6 @@
 name: Ошибка
 description: Модуль не работает или работает не так
-labels: [bug]
+labels: [ошибка]
 body:
   - type: dropdown
     id: feature
