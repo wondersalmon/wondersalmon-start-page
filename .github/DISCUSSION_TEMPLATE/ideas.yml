@@ -1,0 +1,13 @@
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Что неудобно или чего не хватает
+      placeholder: Когда отряд собирается перед игрой, приходится…
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Как это могло бы работать
+      description: Можно приложить набросок или пример из другого стола.

@@ -1,0 +1,88 @@
+name: Ошибка
+description: Модуль не работает или работает не так
+labels: [bug]
+body:
+  - type: dropdown
+    id: feature
+    attributes:
+      label: Где ошибка
+      options:
+        - Не знаю или другое
+        - Установка и обновление
+        - Редактор и черновики
+        - Оформление и фон
+        - Музыка и фоновый звук
+        - Части страницы и свои блоки
+        - Расстановка
+        - Герои и кто в сети
+        - Готовность
+        - Показ игрокам
+        - Перевод на карту
+        - Перенос в другой мир
+    validations:
+      required: true
+  - type: dropdown
+    id: look
+    attributes:
+      label: Вид страницы
+      options:
+        - Не зависит от вида или не знаю
+        - Афиша
+        - Стол
+        - Книга
+        - Колонка
+        - Костёр
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Как повторить
+      placeholder: |
+        1. Создать страницу «Кампания»…
+        2. Нажать «Показать игрокам»…
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Что произошло и чего вы ждали
+      description: Сюда же можно перетащить снимок экрана или видео.
+    validations:
+      required: true
+  - type: dropdown
+    id: who
+    attributes:
+      label: У кого проявляется
+      options:
+        - У мастера
+        - У игроков
+        - У всех
+        - Не знаю
+    validations:
+      required: true
+  - type: input
+    id: module-version
+    attributes:
+      label: Версия модуля
+      placeholder: '0.1.0'
+    validations:
+      required: true
+  - type: input
+    id: vttg-version
+    attributes:
+      label: Версия VTTG
+      placeholder: '1.0.137'
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Браузер и устройство
+      description: Особенно важно, если дело в звуке или в том, как выглядит страница.
+      placeholder: Chrome на компьютере, Safari на телефоне
+  - type: textarea
+    id: extra
+    attributes:
+      label: Игровая система, другие модули, ошибки из консоли
+      description: Если знаете. Консоль браузера обычно открывается по F12.
