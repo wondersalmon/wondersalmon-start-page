@@ -1,6 +1,6 @@
 import type { PageApi } from './api';
 import { backgrounds } from './backgrounds';
-import { isWebAddress } from './page';
+import { isWebAddress, type Page } from './page';
 
 /** Папка мира для картинок и показанных страниц. */
 export const FOLDER = 'start-pages';
@@ -14,16 +14,42 @@ export interface Hero {
   ownerIds: readonly string[];
 }
 
+function readOrigin(address: string): string | null {
+  try {
+    return new URL(address, location.href).origin;
+  } catch {
+    return null;
+  }
+}
+
+/** Путь от корня сайта. `//сайт/файл` и `/\сайт/файл` браузер считает чужим адресом. */
+const keepLocal = (path: string): string => (readOrigin(path) === location.origin ? path : '');
+
+/** Файл лежит на другом сайте: его владелец увидит IP-адрес каждого, кто открыл страницу. */
+const isForeign = (source: string): boolean =>
+  isWebAddress(source.trim()) && readOrigin(source.trim()) !== location.origin;
+
+/** Что страница загружает с других сайтов. */
+export function listForeign({ background, extras, sound }: Page): string[] {
+  const names: string[] = [];
+  if (isForeign(background)) names.push('фон');
+  if (extras.some((extra) => extra.kind === 'image' && isForeign(extra.src))) names.push('картинка');
+  if (isForeign(sound.music)) names.push('музыка');
+  if (isForeign(sound.ambience)) names.push('фоновый звук');
+  return names;
+}
+
 /** Адрес картинки или музыки для браузера. Пустая строка — показывать нечего. */
 export function resolveFile(api: PageApi, source: string): string {
   const path = source.trim();
   const builtIn = backgrounds.find(({ id }) => id === path);
   if (builtIn) return builtIn.url;
-  if (!path || isWebAddress(path) || path.startsWith('/')) return path;
+  if (!path || isWebAddress(path)) return path;
+  if (path.startsWith('/')) return keepLocal(path);
   // Любая другая схема (`data:`, `javascript:`) — не файл мира.
   if (/^[a-z][a-z\d+.-]*:/i.test(path)) return '';
   // Файлы мира лежат от корня сайта, а в данных записаны без первой косой черты.
-  return api.assets.resolveUrl(path) ?? `/${path}`;
+  return api.assets.resolveUrl(path) ?? keepLocal(`/${path}`);
 }
 
 /** Персонажи, которыми управляет кто-то из игроков. */

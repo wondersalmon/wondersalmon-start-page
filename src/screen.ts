@@ -2,8 +2,9 @@ import { computed, shallowRef } from 'vue';
 
 import type { PageApi } from './api';
 import { type Page, toPlayerPage } from './page';
-import { createPublication, type Announcement, type PublicationView } from './publication';
+import { createPublication, type PublicationView } from './publication';
 import { loadPage } from './publicationFiles';
+import type { Announcement } from './publicationRecords';
 import { createQueue } from './shared/queue';
 import { createScreenTravel, startTravel } from './travel';
 
@@ -22,7 +23,6 @@ export function createScreen(api: PageApi) {
   const announced = shallowRef<Announcement | null>(null);
   const published = shallowRef<Published | null>(null);
   const isFolded = shallowRef(false);
-  const isTravelReady = shallowRef(false);
   const canBringBack = shallowRef(false);
   const preview = shallowRef<{ page: Page; onClose: () => void } | null>(null);
   const queue = createQueue();
@@ -40,13 +40,12 @@ export function createScreen(api: PageApi) {
   });
   const isLoading = computed(() => isPageOpen.value && !shown.value);
   const hasPanel = computed(() =>
-    isGM && isTravelReady.value && !preview.value && announced.value !== null &&
+    isGM && !preview.value && announced.value !== null &&
     (!announced.value.departure || canBringBack.value),
   );
 
   let reload: ReturnType<typeof setTimeout> | undefined;
   let loading = new AbortController();
-  let fileReady = false;
   function cancelLoad(): void {
     clearTimeout(reload);
     loading.abort();
@@ -73,39 +72,35 @@ export function createScreen(api: PageApi) {
     }
   }
 
-  function receive({ announcement: next, page, fileReady: ready, travelReady, isLate }: PublicationView): void {
+  function receive({ announcement: next, page, isLate }: PublicationView): void {
     const previous = announced.value;
-    const newRevision = previous?.revision !== next?.revision;
-    const newFile = newRevision || previous?.file !== next?.file;
-    const shouldLoad = ready && (newFile || !fileReady);
-    if (newRevision) {
+    const isNewShow = previous?.revision !== next?.revision;
+    const isNewFile = isNewShow || previous?.file !== next?.file;
+    if (isNewShow) {
       published.value = null;
       isFolded.value = false;
       canBringBack.value = false;
     }
-    if (newFile) cancelLoad();
-    fileReady = ready;
-    isTravelReady.value = travelReady;
-    if (newFile || previous?.departure?.id !== next?.departure?.id) announced.value = next;
-    if (travelReady) travel.receive(next?.departure ?? null, isLate);
-    else if (newRevision) travel.receive(null, false);
+    if (isNewFile) cancelLoad();
+    if (isNewFile || previous?.departure?.id !== next?.departure?.id) announced.value = next;
+    travel.receive(next?.departure ?? null, isLate);
     if (!next) return;
 
     const known = published.value;
+    const isMoved = known?.departure?.id !== next.departure?.id;
     if (page) {
-      if (known?.page !== page || known.departure?.id !== next.departure?.id) {
-        published.value = { ...next, page };
-        cancelLoad();
-      }
-    } else if (known && known.departure?.id !== next.departure?.id) {
-      published.value = { ...known, departure: next.departure };
+      if (known?.page !== page || isMoved) published.value = { ...next, page };
+      cancelLoad();
+    } else {
+      if (known && isMoved) published.value = { ...known, departure: next.departure };
+      if (isNewFile && known?.file !== next.file) void load(next);
     }
-    if (!page && shouldLoad && published.value?.file !== next.file) void load(next);
   }
 
+  /** Связь вернулась: страницу, которой ещё нет, просим сразу. */
   function retryPage(): void {
     const next = announced.value;
-    if (next && fileReady && next.file !== published.value?.file) void load(next);
+    if (next && next.file !== published.value?.file) void load(next);
   }
 
   const publication = createPublication(api, receive, retryPage);
@@ -140,7 +135,7 @@ export function createScreen(api: PageApi) {
       return queue.enqueue(async () => {
         if (!target || !publication.canMove(target)) return;
         const moved = await startTravel(
-          api, sceneId, (next) => publication.move(target, next), publication.usesScene, () => stopped,
+          api, sceneId, (next) => publication.move(target, next), publication.isSceneUsed, () => stopped,
         );
         if (moved && !stopped) canBringBack.value = true;
       });

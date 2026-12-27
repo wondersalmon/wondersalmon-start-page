@@ -5,7 +5,7 @@ import { h } from 'vue';
 
 import type { PageApi, SceneSummary } from '../src/api';
 import { createDrafting } from '../src/drafting';
-import { createLibrary, readPageFile } from '../src/library';
+import { createLibrary } from '../src/library';
 import { placeBelow, sortForReading } from '../src/layout';
 import { applyPreset } from '../src/looks';
 import {
@@ -21,11 +21,12 @@ import {
   startNextSession,
   toPlayerPage,
 } from '../src/page';
+import { readPageFile } from '../src/pageFile';
 import { renderRichText } from '../src/richText';
 import { createScreen } from '../src/screen';
 import { startPages } from '../src/startPage';
 import { templates } from '../src/templates';
-import { resolveFile } from '../src/world';
+import { listForeign, resolveFile } from '../src/world';
 import type { SettingValue } from '../src/shared/vttg';
 import { createApi } from './fakeApi';
 
@@ -59,7 +60,6 @@ function createTable({ isGM = true, settings = {} as Record<string, SettingValue
       },
     },
     storage: {
-      get: async (key) => stored.get(key) ?? null,
       getAll: async () => Object.fromEntries(stored),
       set: async (key, value) => void stored.set(key, value),
       delete: async (key) => void stored.delete(key),
@@ -376,6 +376,12 @@ it('картинка: файл мира, адрес сайта и чужая с�
   expect(resolveFile(api, 'maps/a.webp')).toBe('/world/maps/a.webp');
   expect(resolveFile(api, 'https://ttg.club/a.png')).toBe('https://ttg.club/a.png');
   expect(resolveFile(api, 'data:text/html,x')).toBe('');
+  expect(resolveFile(api, '/world/a.png')).toBe('/world/a.png');
+  expect(resolveFile(api, '//example.com/a.png')).toBe('');
+  expect(resolveFile(api, '/\\example.com/a.png')).toBe('');
+  api.assets.resolveUrl = () => null;
+  expect(resolveFile(api, 'maps/a.webp')).toBe('/maps/a.webp');
+  expect(resolveFile(api, '\\example.com/a.png')).toBe('');
   expect(resolveFile(api, 'hills')).toContain('hills.webp');
 });
 
@@ -677,7 +683,7 @@ describe('страница у игрока', () => {
       extras: [button('Запись', 'note-1'), button('Тайна', 'note-2'), button('Пустая', '')],
     };
     const table = createTable({ isGM: false, settings: { published: publishedAs(page) } });
-    table.notes.push({ id: 'note-1', title: 'Письмо', pages: [] });
+    table.notes.push({ id: 'note-1', title: 'Письмо' });
     await start(table);
 
     const buttons = [...findScreen()!.querySelectorAll<HTMLButtonElement>('.stp-button')];
@@ -943,7 +949,7 @@ describe('действия двух мастеров и выключение м�
     expect(reloaded.published.value?.page.title).toBe(expectedTitle);
   });
 
-  it('новая вкладка находит правку второго показа после запоздавшей записи первого', async () => {
+  it('запоздавшая правка прежнего показа не стирает правку нового', async () => {
     const world = createTable();
     const first = trackScreen(world);
     const page = { ...adventure(), title: 'Первая' };
@@ -958,7 +964,7 @@ describe('действия двух мастеров и выключение м�
     const player = trackScreen(guest);
     const pending = deferred<void>();
     const set = world.api.settings.set;
-    const write = vi.spyOn(world.api.settings, 'set').mockImplementationOnce(set).mockImplementationOnce(async (...args) => {
+    const write = vi.spyOn(world.api.settings, 'set').mockImplementationOnce(async (...args) => {
       await pending.promise;
       return set(...args);
     });
@@ -976,7 +982,13 @@ describe('действия двух мастеров и выключение м�
     expect(player.published.value?.page.title).toBe('Правка второй страницы');
     pending.resolve();
     await saving;
-    expect(JSON.parse(String(world.api.settings.get('publishedUpdate'))).revision).toBe(oldRevision);
+    await flushPromises();
+    // Запоздавшая запись легла поверх новой, и вкладка мастера вернула новую.
+    expect(write.mock.calls.some(([, value]) => String(value).includes(oldRevision))).toBe(true);
+    expect(JSON.parse(String(world.api.settings.get('publishedUpdate')))).toMatchObject({
+      revision: readPublished(second).revision,
+      number: 3,
+    });
 
     first.stop();
     other.stop();
@@ -988,7 +1000,7 @@ describe('действия двух мастеров и выключение м�
     expect(fetch).not.toHaveBeenCalledWith(`/world/${baseFile}`, expect.anything());
   });
 
-  it('две правки одного показа получают разные номера даже при обратном порядке уведомлений', async () => {
+  it('из двух одновременных правок все вкладки выбирают одну, а второй мастер узнаёт об этом', async () => {
     const world = createTable();
     const page = adventure();
     const first = trackScreen(world);
@@ -998,28 +1010,30 @@ describe('действия двух мастеров и выключение м�
     const other = trackScreen(second);
     const pending = deferred<void>();
     const set = world.api.settings.set;
-    const write = vi.spyOn(world.api.settings, 'set').mockImplementationOnce(set).mockImplementationOnce(async (...args) => {
+    vi.spyOn(world.api.settings, 'set').mockImplementationOnce(async (...args) => {
       await pending.promise;
       return set(...args);
     });
-    const saving = first.update({ ...page, title: 'Первая запись' });
+    const saving = first.update({ ...page, title: 'Запоздавшая' });
     await flushPromises();
-    expect(write).toHaveBeenCalledWith('publishedUpdate', expect.stringContaining('"number":1'));
     await other.update({ ...page, title: 'Вторая запись' });
-    expect(JSON.parse(String(world.api.settings.get('publishedUpdate'))).number).toBe(2);
+    await other.update({ ...page, title: 'Третья запись' });
 
     pending.resolve();
     await saving;
-    expect(JSON.parse(String(world.api.settings.get('publishedUpdate'))).number).toBe(1);
+    await flushPromises();
+    expect(JSON.parse(String(world.api.settings.get('publishedUpdate'))).number).toBe(2);
+    expect(world.notices.join()).toContain('Другой мастер обновил страницу одновременно с вами');
     const guest = createTable({ isGM: false });
     guest.api.settings = { ...world.api.settings };
     const player = trackScreen(guest);
     await flushPromises();
-    expect(player.published.value?.page.title).toBe('Вторая запись');
-    expect(other.published.value?.page.title).toBe('Вторая запись');
+    for (const screen of [first, other, player]) {
+      expect(screen.published.value?.page.title).toBe('Третья запись');
+    }
   });
 
-  it('не публикует номерной файл до подтверждения настройки и после её отказа', async () => {
+  it('правка не видна до подтверждения настройки и после её отказа', async () => {
     const world = createTable();
     const gm = trackScreen(world);
     const page = { ...adventure(), title: 'Исходная страница' };
@@ -1040,15 +1054,13 @@ describe('действия двух мастеров и выключение м�
     await flushPromises();
     expect(gm.shown.value?.page.title).toBe(page.title);
     expect(reloaded.shown.value?.page.title).toBe(page.title);
-    expect([...files.keys()].some((file) => file.includes('-edit-'))).toBe(false);
   });
 
-  it('занятый номер файла не затирает правку другого мастера', async () => {
+  it('правка с долгой загрузкой встаёт после той, что записали раньше', async () => {
     const world = createTable();
     const first = trackScreen(world);
     const page = adventure();
     await first.publish(page);
-    const base = readPublished(world).file;
     const second = createTable();
     second.api.settings = { ...world.api.settings };
     const other = trackScreen(second);
@@ -1058,55 +1070,117 @@ describe('действия двух мастеров и выключение м�
     await other.update({ ...page, title: 'Первая записанная правка' });
     release();
     await late;
-    const prefix = '/world/' + base.slice(0, -5);
-    expect(JSON.parse(files.get(prefix + '-edit-1.json')!).title).toBe('Первая записанная правка');
-    expect(JSON.parse(files.get(prefix + '-edit-2.json')!).title).toBe('Медленная правка');
+    expect(readPublished(world).page.title).toBe('Медленная правка');
     await flushPromises();
     expect(other.shown.value?.page.title).toBe('Медленная правка');
   });
 
-  it('доставляет записанную правку даже при отказе заключительного уведомления', async () => {
-    vi.useFakeTimers();
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
+  it('файл, который подложил игрок, не меняет ни страницу, ни перевод', async () => {
     const world = createTable();
     const gm = trackScreen(world);
-    const page = { ...adventure(), title: 'Исходная страница' };
+    const page = { ...adventure(), title: 'Страница мастера' };
     await gm.publish(page);
-    const guest = createTable({ isGM: false });
-    guest.api.settings = { ...world.api.settings };
-    const player = trackScreen(guest);
-    await flushPromises();
-    const set = world.api.settings.set;
-    vi.spyOn(world.api.settings, 'set').mockImplementationOnce(set).mockRejectedValueOnce(new Error('Нет связи'));
-    await gm.update({ ...page, title: 'Записанная правка' });
-    expect(gm.shown.value?.page.title).toBe('Записанная правка');
-    expect(JSON.parse(String(world.api.settings.get('publishedUpdate'))).pending).toEqual(expect.any(String));
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(player.shown.value?.page.title).toBe('Записанная правка');
+    await gm.update({ ...page, title: 'Правка мастера' });
+    const { file } = readPublished(world);
+    const base = JSON.parse(String(world.api.settings.get('published'))).file as string;
+    for (const path of [file, base]) {
+      for (let number = 1; number <= 3; number += 1) {
+        const name = `/world/${path.slice(0, -5)}`;
+        files.set(`${name}-edit-${number}.json`, JSON.stringify({ ...page, title: 'Подделка' }));
+        files.set(`${name}-move-${number}.json`, JSON.stringify({ departure: { id: 'x', sceneId: 'cave' } }));
+      }
+    }
+    gm.stop();
+    vi.mocked(fetch).mockClear();
+    for (const isGM of [true, false]) {
+      const table = createTable({ isGM });
+      table.api.settings = { ...world.api.settings };
+      const screen = trackScreen(table);
+      await flushPromises();
+      expect(screen.shown.value?.page.title).toBe('Правка мастера');
+      expect(screen.announced.value?.departure).toBeNull();
+    }
+    // Модуль открывает только файл, названный в настройке мира.
+    expect(new Set(vi.mocked(fetch).mock.calls.map(([url]) => url))).toEqual(new Set([`/world/${file}`]));
   });
 
-  it('после ошибки проверки правок продолжает загрузку без промежуточной исходной страницы', async () => {
-    vi.useFakeTimers();
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+  it('игрок настройку не чинит, даже если видел запись новее', async () => {
+    const published = publishedAs(adventure());
+    const { revision, file: baseFile } = JSON.parse(published);
+    const table = createTable({ isGM: false, settings: { published } });
+    const player = trackScreen(table);
+    const record = (number: number, title: string) => {
+      const { file } = JSON.parse(publishedAs({ ...adventure(), title }));
+      return JSON.stringify({ revision, baseFile, number, id: 'a', file });
+    };
+    await table.api.settings.set('publishedUpdate', record(2, 'Новая'));
+    const stale = record(1, 'Старая');
+    const write = vi.spyOn(table.api.settings, 'set');
+    await table.api.settings.set('publishedUpdate', stale);
+    await flushPromises();
+    expect(write).toHaveBeenCalledOnce();
+    expect(player.published.value?.page.title).toBe('Новая');
+  });
+
+  it('старую запись, которая затёрла новую, чинит вкладка другого мастера', async () => {
     const world = createTable();
     const gm = trackScreen(world);
-    const page = { ...adventure(), title: 'Исходная страница' };
+    const page = adventure();
     await gm.publish(page);
-    const base = readPublished(world).file;
-    await gm.update({ ...page, title: 'Последняя правка' });
-    gm.stop();
-    await world.api.settings.set('publishedUpdate', '');
-    const guest = createTable({ isGM: false });
-    guest.api.settings = { ...world.api.settings };
-    vi.mocked(fetch).mockClear();
-    vi.mocked(fetch).mockResolvedValueOnce(new Response('', { status: 503 }));
-    const player = trackScreen(guest);
+    await gm.update({ ...page, title: 'Первая' });
+    const stale = String(world.api.settings.get('publishedUpdate'));
+    await gm.update({ ...page, title: 'Вторая' });
+    const latest = world.api.settings.get('publishedUpdate');
+    await world.api.settings.set('publishedUpdate', stale);
     await flushPromises();
-    expect(player.isLoading.value).toBe(true);
-    expect(player.shown.value).toBeNull();
-    expect(fetch).not.toHaveBeenCalledWith('/world/' + base, expect.anything());
-    await vi.advanceTimersByTimeAsync(15_000);
-    expect(player.shown.value?.page.title).toBe('Последняя правка');
+    expect(world.api.settings.get('publishedUpdate')).toBe(latest);
+    expect(gm.published.value?.page.title).toBe('Вторая');
+  });
+
+  it('вкладка, пропустившая новый показ, не спорит с другим мастером без конца', async () => {
+    const world = createTable();
+    const second = createTable();
+    let isDeaf = false;
+    // Первая вкладка перестаёт узнавать о новом показе, а о правках узнаёт.
+    second.api.settings = { ...world.api.settings };
+    const { onChange } = world.api.settings;
+    world.api.settings.onChange = (key, handler) =>
+      onChange(key, (value) => void (isDeaf && key === 'published' ? undefined : handler(value)));
+    const first = trackScreen(world);
+    const other = trackScreen(second);
+    await first.publish(adventure());
+    await first.update({ ...adventure(), title: 'Старая правка' });
+    isDeaf = true;
+    await other.publish(adventure());
+    world.calls.length = 0;
+    await other.update({ ...adventure(), title: 'Новая правка' });
+    for (let i = 0; i < 20; i += 1) await flushPromises();
+    const writes = world.calls.filter(([name, key]) => name === 'settings.set' && key === 'publishedUpdate');
+    expect(writes.length).toBeGreaterThan(1);
+    expect(writes.length).toBeLessThanOrEqual(5);
+    expect(readPublished(world).page.title).toBe('Новая правка');
+  });
+
+  it.each([true, false])('модуль выключили во время записи перевода, запись удалась: %s', async (isSaved) => {
+    const world = createTable();
+    world.scenes.push({ id: 'cave', visibility: 'hidden' });
+    const screen = trackScreen(world);
+    await screen.publish(adventure());
+    const pending = deferred<void>();
+    const { set } = world.api.settings;
+    vi.spyOn(world.api.settings, 'set').mockImplementationOnce(async (...args) => {
+      await pending.promise;
+      return set(...args);
+    });
+    const going = screen.start('cave').catch(() => {});
+    await flushPromises();
+    screen.stop();
+    if (isSaved) pending.resolve();
+    else pending.reject(new Error('Нет связи'));
+    await going;
+    // Игроков уже перевели: спрятанная сцена у них не откроется.
+    expect(world.scenes[0]?.visibility).toBe(isSaved ? 'navigable' : 'hidden');
+    expect(world.opened).toEqual([]);
   });
 
   it.each(['другой показ', 'снятие показа'])('запоздавший перевод не отменяет %s', async (change) => {
@@ -1148,13 +1222,13 @@ describe('действия двух мастеров и выключение м�
     const other = trackScreen(second);
     const pending = deferred<void>();
     const set = world.api.settings.set;
-    const write = vi.spyOn(world.api.settings, 'set').mockImplementationOnce(set).mockImplementationOnce(async (...args) => {
+    const write = vi.spyOn(world.api.settings, 'set').mockImplementationOnce(async (...args) => {
       await pending.promise;
       return set(...args);
     });
     const moving = action === 'возврат' ? first.bringBack() : first.start('cave');
     await flushPromises();
-    expect(write).toHaveBeenCalledTimes(2);
+    expect(write).toHaveBeenCalledOnce();
     await other.publish(adventure());
     await other.start('arena');
     const latest = other.announced.value?.departure;
@@ -1988,6 +2062,27 @@ it('черновики читает только из своих ключей', 
   const library = createLibrary(table.api);
   await library.load();
   expect(library.pages.value.map(({ id }) => id)).toEqual(['x']);
+});
+
+it('выключение закрывает окно редактора', async () => {
+  const table = createTable();
+  const { press } = await openEditor(table);
+  await press('Кампания');
+  expect(table.modals.size).toBe(1);
+  // Первой в списке лежит остановка самого модуля.
+  cleanups.shift()!();
+  expect(table.modals.size).toBe(0);
+});
+
+it('мастер видит, что загружается с чужих сайтов', () => {
+  const page = {
+    ...adventure(),
+    background: 'https://example.com/a.png',
+    extras: [{ ...createExtra('image'), src: `${location.origin}/world/b.png` }] as Page['extras'],
+    sound: { ...adventure().sound, music: 'HTTPS://example.com/c.mp3' },
+  };
+  expect(listForeign(page)).toEqual(['фон', 'музыка']);
+  expect(listForeign(adventure())).toEqual([]);
 });
 
 it('после выключения ничего не остаётся', async () => {

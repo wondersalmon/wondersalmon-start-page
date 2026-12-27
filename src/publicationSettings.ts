@@ -11,6 +11,8 @@ type Key = (typeof keys)[number];
 export function createPublicationSettings(api: PageApi, changed: (key?: Key) => void) {
   const values = new Map<Key, SettingValue | undefined>();
   const writes = new Map<Key, { value: string; newer: boolean; foreign: boolean; reread: boolean }>();
+  /** Записи одной настройки идут по одной: у каждой свой ответ и свои чужие правки. */
+  const tails = new Map<Key, Promise<void>>();
   let stopped = false;
 
   const stops = keys.map((key) => api.settings.onChange(key, (value) => {
@@ -33,8 +35,7 @@ export function createPublicationSettings(api: PageApi, changed: (key?: Key) => 
     changed();
   }
 
-  async function write(key: Key, data: object | null): Promise<void> {
-    if (stopped) return;
+  async function commit(key: Key, data: object | null): Promise<void> {
     const value = data ? JSON.stringify(data) : '';
     const writing = { value, newer: false, foreign: false, reread: false };
     const previous = values.get(key);
@@ -60,6 +61,16 @@ export function createPublicationSettings(api: PageApi, changed: (key?: Key) => 
         }
       }
     }
+  }
+
+  /** `prepare` зовём, когда подошла очередь. `undefined` — записывать уже нечего. */
+  function write(key: Key, prepare: () => object | null | undefined): Promise<void> {
+    const result = (tails.get(key) ?? Promise.resolve()).then(async () => {
+      const data = stopped ? undefined : prepare();
+      if (data !== undefined) await commit(key, data);
+    });
+    tails.set(key, result.catch(() => {}));
+    return result;
   }
 
   return {

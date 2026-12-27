@@ -8,6 +8,7 @@ import { FOLDER } from './world';
 
 const SAVE_DELAY = 600;
 
+export type SaveState = 'saved' | 'pending' | 'failed';
 type FileField = 'background' | 'music' | 'ambience' | { blockId: string };
 
 function fileSource(page: Page | null | undefined, field: FileField) {
@@ -24,7 +25,7 @@ function fileSource(page: Page | null | undefined, field: FileField) {
  */
 export function createDrafting(api: PageApi, library: Library) {
   const draft = ref<Page | null>(null);
-  const saveState = ref<'saved' | 'pending' | 'failed'>('saved');
+  const saveState = ref<SaveState>('saved');
   let timer: ReturnType<typeof setTimeout> | undefined;
   /** Номер правки: по нему видно, что записалась последняя. */
   let revision = 0;

@@ -1,253 +1,158 @@
 import type { PageApi } from './api';
 import { createId, type Page } from './page';
-import { appendEdit, findLastFile, isPublicationFile, numberedFile, readJson, savePage, trySaveNumberedFile } from './publicationFiles';
+import { savePage } from './publicationFiles';
+import {
+  type Announcement,
+  isNewer,
+  readAnnouncement,
+  readRecord,
+  type RecordKey,
+  type Records,
+  writeRecord,
+} from './publicationRecords';
 import { createPublicationSettings, EDIT, MOVE, PUBLICATION } from './publicationSettings';
 import type { Departure } from './travel';
 
-const RETRY_DELAY = 15_000;
-const PENDING_CHECK_DELAY = 1000;
-const PENDING_CHECK_WINDOW = 30_000;
+/**
+ * Сколько раз возвращать запись поверх записи другого показа. Если вкладка пропустила
+ * новый показ, без предела она вечно спорила бы с вкладкой, которая его видела.
+ */
+const MAX_RETURNS = 2;
 
-export interface Announcement {
-  revision: string;
-  file: string;
-  departure: Departure | null;
+/** Текущий показ и самые новые записи о нём, которые видела эта вкладка. */
+interface State {
+  base: Announcement;
+  last: { [Key in RecordKey]?: Records[Key] };
+  /** Сколько раз запись с таким id уже вернули поверх чужого показа. */
+  returns: Map<string, number>;
 }
-
-interface Base extends Announcement {
-  edits?: true;
-}
-
-type Fields = Record<string, unknown>;
-type LocalPage = { file: string; page: Page };
-type Key = typeof PUBLICATION | typeof EDIT | typeof MOVE;
-
-const fields = (value: unknown): Fields => value && typeof value === 'object' ? value as Fields : {};
-function decode(value: unknown): Fields {
-  try {
-    return typeof value === 'string' ? fields(JSON.parse(value)) : {};
-  } catch {
-    return {};
-  }
-}
-
-function readDeparture(value: unknown): Departure | null {
-  const { id, sceneId } = fields(value);
-  return typeof id === 'string' && typeof sceneId === 'string' ? { id, sceneId } : null;
-}
-
-function readBase(value: unknown): Base | null {
-  const { revision, file, departure, edits } = decode(value);
-  if (typeof revision !== 'string' || typeof file !== 'string') return null;
-  const base: Base = { revision, file, departure: readDeparture(departure) };
-  if (edits === true && isPublicationFile(file)) base.edits = true;
-  return base;
-}
-
-const fileNumber = (value: unknown): number =>
-  typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : 0;
-
-function createState(base: Base, isLate: boolean, local?: LocalPage) {
-  return {
-    base, lifetime: new AbortController(), isLate, local,
-    editFile: base.file, editNumber: 0, editReady: !base.edits || local?.file === base.file,
-    departure: base.departure, moveNumber: 0, moveReady: !isPublicationFile(base.file) || local?.file === base.file,
-    pending: new Map<string, number>(),
-    checking: false, again: false, timer: undefined as ReturnType<typeof setTimeout> | undefined,
-  };
-}
-type State = ReturnType<typeof createState>;
 
 export interface PublicationView {
   announcement: Announcement | null;
+  /** Страница, которую эта вкладка сама и записала: загружать её незачем. */
   page?: Page;
-  fileReady: boolean;
-  travelReady: boolean;
+  /** Показ начался раньше, чем участник вошёл. */
   isLate: boolean;
 }
 
-export function createPublication(api: PageApi, receive: (view: PublicationView) => void, reconnected: () => void) {
+const fileOf = ({ base, last }: State): string => last[EDIT]?.file ?? base.file;
+const departureOf = ({ base, last }: State): Departure | null =>
+  last[MOVE] ? last[MOVE].departure : base.departure;
+
+/**
+ * Показ страницы всем. Состояние целиком лежит в настройках мира: их пишет только
+ * мастер, а файлы в мир может загрузить и игрок. Сверки версий у настроек нет,
+ * поэтому запоздавшую запись исправляет вкладка любого мастера, который видел новую.
+ */
+export function createPublication(
+  api: PageApi,
+  receive: (view: PublicationView) => void,
+  reconnected: () => void,
+) {
+  const isGM = api.scene.isGM();
   let active: State | null = null;
-  let prepared: LocalPage | undefined;
-  let joining = true;
+  let own: { file: string; page: Page } | undefined;
+  let isLate = true;
   let stopped = false;
   const settings = createPublicationSettings(api, sync);
 
+  const isCurrent = (state: State | null): state is State => state !== null && state === active;
+
   function emit(): void {
-    const state = active;
-    if (!state) {
-      receive({ announcement: null, fileReady: true, travelReady: true, isLate: false });
-      return;
-    }
+    const file = active && fileOf(active);
     receive({
-      announcement: {
-        revision: state.base.revision,
-        file: state.editFile,
-        departure: state.moveReady ? state.departure : null,
-      },
-      fileReady: state.editReady && state.moveReady,
-      travelReady: state.moveReady,
-      isLate: state.isLate,
-      page: state.local?.file === state.editFile ? state.local.page : undefined,
+      announcement: active && { revision: active.base.revision, file: fileOf(active), departure: departureOf(active) },
+      page: own?.file === file ? own?.page : undefined,
+      isLate,
     });
-    if (state.moveReady) state.isLate = false;
+    isLate = false;
   }
 
-  function endState(): void {
-    if (!active) return;
-    active.lifetime.abort();
-    clearTimeout(active.timer);
-    active = null;
+  function adopt<Key extends RecordKey>(state: State, key: Key, record: Records[Key]): void {
+    if (isNewer(record, state.last[key])) state.last[key] = record;
   }
 
-  /** Настройки сообщают о действиях, пронумерованные файлы хранят их порядок. */
-  function accept(state: State, key: typeof EDIT | typeof MOVE): boolean {
-    const { revision, baseFile, file, number, departure, pending, action } = decode(settings.get(key));
-    if (revision !== state.base.revision || baseFile !== state.base.file) return true;
-    if (typeof pending === 'string') {
-      if (!state.pending.has(pending)) state.pending.set(pending, Date.now() + PENDING_CHECK_WINDOW);
-      return true;
-    }
-    if (typeof action === 'string') state.pending.delete(action);
-    const order = fileNumber(number);
-    if (key === EDIT) {
-      if (typeof file !== 'string') return true;
-      if (!state.base.edits) {
-        state.editFile = file;
-      } else {
-        if (order < state.editNumber || !order || file !== numberedFile(state.base.file, 'edit', order)) return true;
-        state.editFile = file;
-        state.editNumber = order;
-      }
-    } else {
-      const move = readDeparture(departure);
-      if (order < state.moveNumber || !order || (departure !== null && !move)) return true;
-      state.moveNumber = order;
-      state.departure = move;
-    }
-    return false;
+  /** В настройке мира не то, что эта вкладка уже видела: новую запись затёрла старая. */
+  function isOverwritten(state: State, key: RecordKey): boolean {
+    const known = state.last[key];
+    if (!known) return false;
+    const stored = readRecord(key, state.base, settings.get(key));
+    return !stored || isNewer(known, stored);
   }
 
-  function sync(key?: Key): void {
-    const base = readBase(settings.get(PUBLICATION));
-    const previous = active;
-    if (base?.revision !== previous?.base.revision || base?.file !== previous?.base.file || base?.edits !== previous?.base.edits) {
-      endState();
-      if (base) active = createState(base, joining, prepared?.file === base.file ? prepared : undefined);
-    } else if (base && active) {
-      active.base = base;
-      if (!active.moveNumber) active.departure = base.departure;
-    }
-    joining = false;
+  function sync(): void {
+    const base = readAnnouncement(settings.get(PUBLICATION));
+    if (!base) active = null;
+    else if (active?.base.revision === base.revision && active.base.file === base.file) active.base = base;
+    else active = { base, last: {}, returns: new Map() };
+
     const state = active;
-    if (!state) {
-      emit();
-      return;
+    if (state) {
+      for (const key of [EDIT, MOVE] as const) {
+        const record = readRecord(key, state.base, settings.get(key));
+        if (record) adopt(state, key, record);
+        if (isOverwritten(state, key)) restore(state, key);
+      }
     }
-    const needsEditCheck = (!key || key === EDIT || state !== previous) && accept(state, EDIT);
-    const needsMoveCheck = (!key || key === MOVE || state !== previous) && accept(state, MOVE);
-    emit();
-    if (!key || state !== previous || needsEditCheck || needsMoveCheck) refresh(state);
-  }
-
-  async function recoverEdit(state: State): Promise<void> {
-    if (!state.base.edits) return;
-    const file = state.base.file;
-    const signal = state.lifetime.signal;
-    const number = await findLastFile(api, file, 'edit', state.editNumber, signal);
-    if (signal.aborted) return;
-    if (number > state.editNumber) {
-      state.editNumber = number;
-      state.editFile = numberedFile(file, 'edit', number);
-    }
-    state.editReady = true;
     emit();
   }
 
-  async function recoverMove(state: State): Promise<void> {
-    const file = state.base.file;
-    const signal = state.lifetime.signal;
-    if (isPublicationFile(file) || state.moveNumber || state.pending.size) {
-      const number = await findLastFile(api, file, 'move', state.moveNumber, signal);
-      if (number > state.moveNumber) {
-        const { departure } = fields(await readJson(api, numberedFile(file, 'move', number), signal));
-        const move = readDeparture(departure);
-        if (departure !== null && !move) throw new Error('В файле нет состояния перевода');
-        if (signal.aborted) return;
-        if (number > state.moveNumber) {
-          state.moveNumber = number;
-          state.departure = move;
-        }
+  /** Возвращает в настройку самую новую запись. Все вкладки выбирают одну и ту же. */
+  function restore(state: State, key: RecordKey): void {
+    if (!isGM) return;
+    put(state, key, () => {
+      const record = state.last[key];
+      if (!record || !isOverwritten(state, key)) return undefined;
+      if (!readRecord(key, state.base, settings.get(key))) {
+        const count = state.returns.get(record.id) ?? 0;
+        if (count >= MAX_RETURNS) return undefined;
+        state.returns.set(record.id, count + 1);
       }
-    }
-    if (signal.aborted) return;
-    state.moveReady = true;
-    emit();
-  }
-
-  function refresh(state: State): void {
-    if (state.checking) {
-      state.again = true;
-      return;
-    }
-    clearTimeout(state.timer);
-    state.checking = true;
-    void Promise.allSettled([recoverEdit(state), recoverMove(state)]).then((results) => {
-      if (state.lifetime.signal.aborted) return;
-      state.checking = false;
-      if (state.again) {
-        state.again = false;
-        refresh(state);
-        return;
-      }
-      const failed = results.find((result) => result.status === 'rejected');
-      if (failed) console.error('[' + api.moduleId + '] Не удалось проверить историю показа', failed.reason);
-      const now = Date.now();
-      for (const [action, until] of state.pending) if (until <= now) state.pending.delete(action);
-      if (state.pending.size || failed) {
-        state.timer = setTimeout(() => refresh(state), state.pending.size ? PENDING_CHECK_DELAY : RETRY_DELAY);
-      }
+      return record;
+    }).catch((error: unknown) => {
+      console.warn(`[${api.moduleId}] Не удалось вернуть последнюю запись о показе`, error);
     });
   }
 
-  function online(): void {
-    settings.refresh();
-    reconnected();
+  /** Записывает и возвращает запись. `undefined` — показ или условия успели измениться. */
+  async function put<Key extends RecordKey>(
+    state: State,
+    key: Key,
+    prepare: () => Records[Key] | undefined,
+  ): Promise<Records[Key] | undefined> {
+    let record: Records[Key] | undefined;
+    await settings.write(key, () => {
+      record = isCurrent(state) ? prepare() : undefined;
+      return record && writeRecord(state.base, record);
+    });
+    if (!record || !isCurrent(state)) return record;
+
+    adopt(state, key, record);
+    emit();
+    // Пока ждали ответ, пришла запись новее. Какая из них дошла до сервера последней, неизвестно.
+    const newest = state.last[key];
+    if (newest && isNewer(newest, record)) {
+      put(state, key, () => state.last[key]).catch((error: unknown) => {
+        console.warn(`[${api.moduleId}] Не удалось подтвердить последнюю запись о показе`, error);
+      });
+    } else if (isOverwritten(state, key)) restore(state, key);
+    return record;
   }
 
-  function current(state: State): boolean {
-    return !state.lifetime.signal.aborted;
-  }
-
-  const scope = (state: State) => ({ revision: state.base.revision, baseFile: state.base.file });
-  const reserve = (state: State, key: typeof EDIT | typeof MOVE, action: string) =>
-    settings.write(key, { ...scope(state), pending: action });
-
-  async function notify(
-    state: State, key: typeof EDIT | typeof MOVE, action: string, data: object,
-  ): Promise<void> {
-    state.pending.delete(action);
-    try {
-      await settings.write(key, { ...scope(state), ...data, action });
-    } catch (error) {
-      // Файл уже виден. Остальные вкладки проверяют историю после резервирования и при входе.
-      console.warn('[' + api.moduleId + '] Не удалось разослать указатель на файл показа', error);
-    }
-  }
+  const nextStamp = (state: State, key: RecordKey) => ({
+    number: (state.last[key]?.number ?? 0) + 1,
+    id: createId(),
+  });
 
   async function publish(page: Page): Promise<void> {
     const file = await savePage(api, page);
     if (stopped) return;
-    prepared = { file, page };
-    try {
-      await settings.write(PUBLICATION, { revision: createId(), file, departure: null, edits: true });
-    } finally {
-      prepared = undefined;
-    }
+    own = { file, page };
+    await settings.write(PUBLICATION, () => ({ revision: createId(), file, departure: null }));
   }
 
   function canUpdate(state: State | null): state is State {
-    if (state && current(state)) return true;
+    if (isCurrent(state)) return true;
     if (!stopped) api.notifications.info(active ? 'Другой мастер показал другую страницу' : 'Страницу уже убрали');
     return false;
   }
@@ -255,78 +160,68 @@ export function createPublication(api: PageApi, receive: (view: PublicationView)
   async function update(page: Page, state: State | null): Promise<void> {
     if (!canUpdate(state)) return;
     try {
-      if (!state.base.edits) {
-        const file = await savePage(api, page);
-        if (!canUpdate(state)) return;
-        state.local = { file, page };
-        await settings.write(EDIT, { ...scope(state), file });
-        canUpdate(state);
-      } else {
-        const action = createId();
-        // Пока настройка не подтверждена, файла с очередным номером ещё нет.
-        await reserve(state, EDIT, action);
-        if (!canUpdate(state)) return;
-        const saved = await appendEdit(api, page, state.base.file, state.editNumber, state.lifetime.signal);
-        if (!canUpdate(state)) return;
-        if (saved.number >= state.editNumber) {
-          state.editNumber = saved.number;
-          state.editFile = saved.file;
-          state.local = { file: saved.file, page };
-          state.editReady = true;
-          emit();
-        }
-        await notify(state, EDIT, action, saved);
+      const file = await savePage(api, page);
+      if (!canUpdate(state)) return;
+      own = { file, page };
+      await put(state, EDIT, () => ({ ...nextStamp(state, EDIT), file }));
+      if (canUpdate(state) && fileOf(state) !== file) {
+        api.notifications.info(
+          'Другой мастер обновил страницу одновременно с вами',
+          'У игроков его правка. Чтобы показать свою, обновите ещё раз',
+        );
       }
     } catch (error) {
-      if (current(state)) throw error;
+      if (isCurrent(state)) throw error;
       canUpdate(state);
     }
   }
 
   function movement() {
-    return active?.moveReady ? { state: active, number: active.moveNumber, previous: active.departure } : null;
+    return active && { state: active, number: active.last[MOVE]?.number ?? 0, previous: departureOf(active) };
   }
-
   type Movement = NonNullable<ReturnType<typeof movement>>;
 
-  function canMove({ state, number, previous }: Movement): boolean {
-    return current(state) && state.moveNumber === number && state.departure?.id === previous?.id;
+  /** С момента нажатия никто не перевёл игроков и не вернул им страницу. */
+  const canMove = ({ state, number, previous }: Movement): boolean =>
+    isCurrent(state) && (state.last[MOVE]?.number ?? 0) === number && departureOf(state)?.id === previous?.id;
+
+  /** Модуль выключили, пока перевод записывался: остался ли он в мире последним. */
+  function isInWorld({ base }: State, record: Records[typeof MOVE]): boolean {
+    const now = readAnnouncement(api.settings.get(PUBLICATION));
+    if (now?.revision !== base.revision || now.file !== base.file) return false;
+    const stored = readRecord(MOVE, base, api.settings.get(MOVE));
+    return !stored || !isNewer(stored, record);
   }
 
   async function move(target: Movement, departure: Departure | null): Promise<boolean> {
-    if (!canMove(target)) return false;
-    const { state, number } = target;
-    const action = createId();
+    const { state } = target;
     try {
-      await reserve(state, MOVE, action);
-      if (!canMove(target)) return false;
-      const file = await trySaveNumberedFile(api, state.base.file, 'move', number + 1, { departure }, state.lifetime.signal);
-      if (!file || !canMove(target)) {
-        if (current(state)) refresh(state);
-        return false;
-      }
-      state.moveNumber = number + 1;
-      state.departure = departure;
-      state.moveReady = true;
-      emit();
-      await notify(state, MOVE, action, { number: number + 1, departure });
-      return current(state) && state.departure?.id === departure?.id;
+      const record = await put(state, MOVE, () =>
+        canMove(target) ? { ...nextStamp(state, MOVE), departure } : undefined,
+      );
+      if (!record) return false;
+      if (stopped) return isInWorld(state, record);
+      return isCurrent(state) && state.last[MOVE]?.id === record.id;
     } catch (error) {
-      if (current(state)) throw error;
+      if (isCurrent(state)) throw error;
       return false;
     }
   }
 
-  function usesScene(sceneId: string): boolean {
-    if (active?.departure?.sceneId === sceneId) return true;
-    const base = readBase(api.settings.get(PUBLICATION));
-    const move = decode(api.settings.get(MOVE));
-    const known = base && active && base.revision === active.base.revision && base.file === active.base.file
-      ? active.moveNumber : 0;
-    if (base && move.revision === base.revision && move.baseFile === base.file && fileNumber(move.number) > known) {
-      return readDeparture(move.departure)?.sceneId === sceneId;
-    }
-    return !known && base?.departure?.sceneId === sceneId;
+  function isSceneUsed({ id, sceneId }: Departure): boolean {
+    const isForeign = (departure: Departure | null | undefined): boolean =>
+      departure?.sceneId === sceneId && departure.id !== id;
+    if (active && isForeign(departureOf(active))) return true;
+    // Прямо из мира: после выключения модуля за настройками уже никто не следит.
+    const base = readAnnouncement(api.settings.get(PUBLICATION));
+    if (!base) return false;
+    const record = readRecord(MOVE, base, api.settings.get(MOVE));
+    return isForeign(record ? record.departure : base.departure);
+  }
+
+  function online(): void {
+    settings.refresh();
+    reconnected();
   }
 
   window.addEventListener('online', online);
@@ -338,13 +233,13 @@ export function createPublication(api: PageApi, receive: (view: PublicationView)
     movement,
     canMove,
     target: () => active,
-    usesScene,
-    unpublish: () => settings.write(PUBLICATION, null),
+    isSceneUsed,
+    unpublish: () => settings.write(PUBLICATION, () => null),
     stop(): void {
       stopped = true;
       window.removeEventListener('online', online);
       settings.stop();
-      endState();
+      active = null;
     },
   };
 }

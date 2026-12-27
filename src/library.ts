@@ -2,7 +2,7 @@ import { shallowRef } from 'vue';
 
 import { createQueue } from './shared/queue';
 import type { PageApi } from './api';
-import { copyPage, createId, type Page, parsePage } from './page';
+import { copyPage, type Page, parsePage } from './page';
 
 const PREFIX = 'page-';
 
@@ -69,13 +69,3 @@ export function createLibrary(api: PageApi) {
 }
 
 export type Library = ReturnType<typeof createLibrary>;
-
-/** Страница из файла. Получает новый id, чтобы не заменить свою же. */
-export function readPageFile(text: string): Page | null {
-  try {
-    const page = parsePage(JSON.parse(text));
-    return page && { ...page, id: createId() };
-  } catch {
-    return null;
-  }
-}

@@ -43,11 +43,15 @@ export const startPages = (api: PageApi): (() => void) =>
     });
     onStop(() => api.extensions.unregister(SLOT));
 
+    const openWindows = new Set<string>();
+    onStop(() => openWindows.forEach((modalId) => api.modals.close(modalId)));
+
     function openEditor(initialPageId: string | null = null): void {
       const modalId = api.modals.open({
         title: TITLE,
         // Не через `props`: окно VTTG может сделать их реактивными и развернуть наши ref.
         component: markRaw({
+          unmounted: () => void openWindows.delete(modalId),
           render: () =>
             h(PageEditor, {
               api,
@@ -61,6 +65,7 @@ export const startPages = (api: PageApi): (() => void) =>
             }),
         }),
       });
+      openWindows.add(modalId);
 
       function onPreview(page: Page): void {
         api.modals.close(modalId);

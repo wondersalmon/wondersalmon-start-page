@@ -127,7 +127,8 @@ export async function startTravel(
   api: PageApi,
   sceneId: string,
   announce: (departure: Departure) => Promise<boolean>,
-  usesScene: (sceneId: string) => boolean,
+  /** Ведёт ли на эту сцену чужой перевод. */
+  isSceneUsed: (own: Departure) => boolean,
   isStopped: () => boolean,
 ): Promise<boolean> {
   const scene = api.scene.getAllScenes().find(({ id }) => id === sceneId);
@@ -136,11 +137,12 @@ export async function startTravel(
   const { visibility } = scene;
   const isClosed = visibility !== 'navigable';
   if (isClosed) api.scene.updateScene(sceneId, { visibility: 'navigable' });
+  const departure = { id: createId(), sceneId };
   let moved = false;
   try {
-    moved = await announce({ id: createId(), sceneId });
+    moved = await announce(departure);
   } finally {
-    if (!moved && isClosed && !usesScene(sceneId)) {
+    if (!moved && isClosed && !isSceneUsed(departure)) {
       api.scene.updateScene(sceneId, { visibility: visibility ?? 'hidden' });
     }
   }
