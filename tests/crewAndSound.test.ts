@@ -22,7 +22,23 @@ const createSoundPage = (patch: Partial<Page['sound']> = {}): Page['sound'] => (
   ...patch,
 });
 
+/** Канал между вкладками. В отличие от настоящего, доставляет сразу. */
+class FakeChannel {
+  static open = new Set<FakeChannel>();
+  onmessage: ((event: { data: unknown }) => void) | null = null;
+  constructor(readonly name: string) {
+    FakeChannel.open.add(this);
+  }
+  postMessage(data: unknown) {
+    for (const it of FakeChannel.open) if (it !== this && it.name === this.name) it.onmessage?.({ data });
+  }
+  close() {
+    FakeChannel.open.delete(this);
+  }
+}
+
 beforeEach(() => {
+  vi.stubGlobal('BroadcastChannel', FakeChannel);
   sessionStorage.clear();
   localStorage.clear();
   vi.useFakeTimers();
@@ -71,7 +87,7 @@ describe('кто в сети и кто готов', () => {
 
   it.each(['crew:hello', 'crew:bye'])('убирает таймер и подписки при сбое %s', (failed) => {
     const table = createApi();
-    const announced = shallowRef<Announced>(null);
+    const announced = shallowRef<Announced>({ revision: 'r1', departure: null });
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const sent = vi.spyOn(table.api.socket, 'emit').mockImplementation((event) => {
       if (event === failed) throw new Error('Нет связи');
@@ -103,7 +119,9 @@ describe('кто в сети и кто готов', () => {
     crew.toggleReady();
     expect(crew.getStatus([me])).toBe('ready');
     expect(sent().at(-1)).toEqual(['crew:here', say(me, 'r1'), undefined]);
-    expect(createPlayer().crew.isReady.value).toBe(true);
+    const reloaded = createPlayer().crew;
+    expect(reloaded.isReady.value).toBe(true);
+    reloaded.stop();
 
     announced.value = { revision: 'r2', departure: null };
     expect(crew.getStatus([me])).toBe('here');
@@ -115,20 +133,95 @@ describe('кто в сети и кто готов', () => {
 
   it('две вкладки одного игрока держат общую отметку', () => {
     const { crew, me, sent, receive } = createPlayer();
-    receive('crew:here', say(me, 'r1'));
-    expect(crew.isReady.value).toBe(true);
-    // Новая вкладка ещё не знает об отметке и не должна её снять.
-    receive('crew:hello', say(me));
-    expect(crew.isReady.value).toBe(true);
+    crew.toggleReady();
+    sessionStorage.clear();
+    // Новая вкладка ещё не знает об отметке и спрашивает прежнюю.
+    const second = createPlayer();
+    expect(second.crew.isReady.value).toBe(true);
     // Остальные услышали её приветствие без отметки, поэтому напоминание идёт всем.
+    receive('crew:hello', say(me));
     expect(sent().at(-1)).toEqual(['crew:here', say(me, 'r1'), undefined]);
+    second.crew.toggleReady();
+    expect(crew.isReady.value).toBe(false);
+    second.crew.stop();
     // Вторую вкладку закрыли: остальные не должны решить, что игрок ушёл.
+    const before = sent().length;
     receive('crew:bye', say(me));
-    expect(sent().at(-1)).toEqual(['crew:here', say(me, 'r1'), undefined]);
+    vi.advanceTimersByTime(1500);
+    expect(sent().slice(before)).toEqual([['crew:here', say(me), undefined]]);
+  });
+
+  it('новая вкладка сообщает об отметке, которую узнала от прежней', () => {
+    createPlayer().crew.toggleReady();
+    sessionStorage.clear();
+    const { sent, me } = createPlayer();
+    expect(sent()).toContainEqual(['crew:here', say(me, 'r1'), undefined]);
+  });
+
+  it('при входе здоровается и без показанной страницы', () => {
+    const { api, calls } = createApi({}, { isGM: false });
+    const crew = createCrew(api as never, shallowRef(null));
+    vi.advanceTimersByTime(3_600_000);
+    expect(calls.map(([, event]) => event)).toEqual(['crew:hello']);
+    crew.stop();
+  });
+
+  it('событие от имени игрока его отметку не меняет', () => {
+    const { crew, me, receive } = createPlayer();
+    receive('crew:here', say(me, 'r1'));
+    expect(crew.isReady.value).toBe(false);
+    crew.toggleReady();
+    receive('crew:here', say(me));
+    receive('crew:bye', say(me));
+    expect(crew.isReady.value).toBe(true);
+  });
+
+  it('выдуманные участники не вытесняют владельцев героев', () => {
+    const { crew, entities, receive } = createPlayer({ isGM: true });
+    entities.push({ id: 'hero', ownerIds: ['p1'] }, { id: 'other', ownerIds: ['p2'] });
+    receive('crew:here', say('p1', 'r1'));
+    for (let i = 0; i < 300; i += 1) receive('crew:here', say(`fake${i}`));
+    receive('crew:here', say('p2', 'r1'));
+    expect(crew.getStatus(['p1'])).toBe('ready');
+    expect(crew.getStatus(['p2'])).toBe('ready');
+    expect(crew.summary.value.online).toBe(100);
+  });
+
+  it('на поток приветствий отвечает редко и всем сразу', () => {
+    const { sent, receive } = createPlayer();
+    const before = sent().length;
+    for (let i = 0; i < 50; i += 1) receive('crew:hello', say(`p${i}`));
+    vi.advanceTimersByTime(1500);
+    expect(sent().slice(before)).toEqual([
+      ['crew:here', say('me'), { to: ['p0'] }],
+      ['crew:here', say('me'), undefined],
+    ]);
+  });
+
+  it('без страницы и на карте молчит, а с новым показом даёт о себе знать', () => {
+    const { announced, crew, sent, me } = createPlayer();
+    const during = (action: () => void) => {
+      const before = sent().length;
+      action();
+      return sent().slice(before);
+    };
+    const hour = () => vi.advanceTimersByTime(3_600_000);
+    expect(during(() => (announced.value = { revision: 'r1', departure: { id: 'd1' } }))).toEqual([]);
+    expect(during(hour)).toEqual([]);
+    window.dispatchEvent(new Event('online'));
+    const back = during(() => (announced.value = { revision: 'r1', departure: null }));
+    expect(back).toEqual([['crew:here', say(me), undefined]]);
+    expect(during(() => crew.ask())).toEqual([]);
+    announced.value = null;
+    expect(during(hour)).toEqual([]);
+    // Мастер открыл редактор и хочет видеть, кто в сети.
+    expect(during(() => crew.ask())).toEqual([['crew:hello', say(me), undefined]]);
   });
 
   it('отметка снимается, даже если вкладка перезагружалась во время перевода', () => {
-    createPlayer().crew.toggleReady();
+    const { crew } = createPlayer();
+    crew.toggleReady();
+    crew.stop();
     expect(createPlayer({ departure: { id: 'd1' } }).crew.isReady.value).toBe(false);
     expect(createPlayer().crew.isReady.value).toBe(false);
   });
@@ -225,7 +318,7 @@ describe('звук страницы', () => {
 
   /** Поддельный проигрыватель: до щелчка браузер играть не даёт. */
   function createPlayer({ isAllowed = true } = {}) {
-    const state = { isAllowed, isVolumeFixed: false, tracks: [] as HTMLAudioElement[] };
+    const state = { isAllowed, isVolumeFixed: false, unloaded: 0, tracks: [] as HTMLAudioElement[] };
     class FakeAudio extends EventTarget {
       loop = false;
       #volume = 1;
@@ -249,6 +342,9 @@ describe('звук страницы', () => {
       }
       removeAttribute() {
         this.src = '';
+      }
+      load() {
+        state.unloaded += this.src === '' ? 1 : 0;
       }
     }
     vi.stubGlobal('Audio', FakeAudio);
@@ -407,5 +503,27 @@ describe('звук страницы', () => {
     sound.show(null);
     await vi.advanceTimersByTimeAsync(60_000);
     expect(state.tracks).toHaveLength(2);
+  });
+
+  it('негодный файл просит всё реже, а после возврата связи — сразу', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { sound, state } = createPlayer();
+    const fail = () => state.tracks.at(-1)!.dispatchEvent(new Event('error'));
+    sound.show(song('a'));
+    fail();
+    // Ползунок громкости лишних запросов не делает.
+    for (let volume = 0; volume <= 100; volume += 5) sound.setLevel({ volume });
+    expect(state.tracks).toHaveLength(1);
+    // Снятый файл браузер больше не скачивает.
+    expect(state.unloaded).toBe(1);
+    for (const [delay, count] of [[15_000, 2], [15_000, 2], [15_000, 3], [60_000, 4]] as const) {
+      await vi.advanceTimersByTimeAsync(delay);
+      expect(state.tracks).toHaveLength(count);
+      if (!state.tracks.at(-1)!.paused) fail();
+    }
+    window.dispatchEvent(new Event('online'));
+    expect(state.tracks).toHaveLength(5);
+    sound.show(song('b'));
+    expect(state.tracks).toHaveLength(6);
   });
 });

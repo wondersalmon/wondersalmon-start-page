@@ -9,8 +9,9 @@ const VOLUME_KEY = 'vttg-start-page:volume';
 /** Секунды, за которые звук нарастает и затихает. */
 const FADE = 1.2;
 const STEP = 50;
-/** Через сколько снова просить файл, который не открылся. */
+/** Через сколько снова просить файл, который не открылся. С каждым разом пауза растёт. */
 const RETRY = 15_000;
+const MAX_RETRY = 300_000;
 /** Мышь снимает запрет браузера нажатием, а палец — только когда его отпустят. */
 const GESTURES = ['pointerdown', 'pointerup', 'keydown'] as const;
 
@@ -42,7 +43,7 @@ function writeLevel(level: Level): void {
 }
 
 /** Один файл по кругу. Громкость меняет плавно, на нуле ставит на паузу. */
-function createTrack(url: string, onBlocked: () => void, onBroken: () => void) {
+function createTrack(url: string, onBlocked: () => void, onBroken: () => void, onOpened: () => void) {
   const audio = new Audio(url);
   // Свой счёт: на iPhone громкость элемента не меняется и всегда читается как 1.
   let loudness = 0;
@@ -51,6 +52,7 @@ function createTrack(url: string, onBlocked: () => void, onBroken: () => void) {
   audio.loop = true;
   audio.volume = 0;
   audio.addEventListener('error', onBroken);
+  audio.addEventListener('canplay', onOpened);
 
   function halt(): void {
     clearInterval(timer);
@@ -90,8 +92,11 @@ function createTrack(url: string, onBlocked: () => void, onBroken: () => void) {
     stop(): void {
       halt();
       audio.removeEventListener('error', onBroken);
+      audio.removeEventListener('canplay', onOpened);
       audio.pause();
       audio.removeAttribute('src');
+      // Без этого браузер продолжит скачивать файл.
+      audio.load();
     },
   };
 }
@@ -103,9 +108,12 @@ function createChannel(name: string, api: PageApi, onBlocked: () => void) {
   let track: Track | null = null;
   /** Прежние файлы ещё затихают. */
   const fading = new Set<Track>();
-  let retry: ReturnType<typeof setTimeout> | undefined;
+  /** Файл, который не открылся и ждёт повтора. */
+  let broken: { url: string; retry: () => void; timer: ReturnType<typeof setTimeout> } | null = null;
+  let delay = RETRY;
   /** Последняя громкость, о которой просили: с ней идёт и повтор. */
   let wanted = 0;
+  let lastUrl = '';
   /** О негодном файле говорим один раз, хотя пробуем его снова. */
   let reported = '';
 
@@ -129,24 +137,42 @@ function createChannel(name: string, api: PageApi, onBlocked: () => void) {
     api.notifications.error(`${name} не открывается`, 'Проверьте файл в настройках страницы');
   }
 
+  function stopWaiting(): void {
+    clearTimeout(broken?.timer);
+    broken = null;
+  }
+
+  function waitForRetry(url: string, source: string): void {
+    const retry = () => {
+      stopWaiting();
+      play(source, wanted);
+    };
+    broken = { url, retry, timer: setTimeout(retry, delay) };
+    delay = Math.min(delay * 2, MAX_RETRY);
+  }
+
   /** Громкость от нуля до единицы. */
   function play(source: string, volume: number): void {
-    clearTimeout(retry);
     wanted = volume;
     const url = source && resolveFile(api, source);
+    // Ползунок громкости не должен просить негодный файл на каждом шаге.
+    if (broken?.url === url) return;
+    stopWaiting();
+    if (lastUrl !== url) delay = RETRY;
+    lastUrl = url;
     if (track?.url !== url) leave();
     if (!url) return;
     if (!track) {
       if (volume === 0) return;
-      const own = createTrack(url, onBlocked, () => {
+      const onBroken = () => {
         if (track !== own) return;
         reportBroken(url);
         // Могла пропасть связь, поэтому просим файл заново.
         own.stop();
         track = null;
-        clearTimeout(retry);
-        retry = setTimeout(() => play(source, wanted), RETRY);
-      });
+        waitForRetry(url, source);
+      };
+      const own = createTrack(url, onBlocked, onBroken, () => void (delay = RETRY));
       track = own;
     }
     track.fadeTo(volume);
@@ -154,8 +180,13 @@ function createChannel(name: string, api: PageApi, onBlocked: () => void) {
 
   return {
     play,
+    /** Связь вернулась: ждать повтора незачем. */
+    retry(): void {
+      delay = RETRY;
+      broken?.retry();
+    },
     stop(): void {
-      clearTimeout(retry);
+      stopWaiting();
       track?.stop();
       fading.forEach((old) => old.stop());
       track = null;
@@ -209,6 +240,8 @@ export function createSound(api: PageApi) {
 
   const stopWatch = watch([current, level], apply, { flush: 'sync' });
   GESTURES.forEach((name) => window.addEventListener(name, unblock, true));
+  const retry = () => [music, ambience].forEach((channel) => channel.retry());
+  window.addEventListener('online', retry);
 
   return {
     level,
@@ -232,6 +265,7 @@ export function createSound(api: PageApi) {
     },
     stop(): void {
       stopWatch();
+      window.removeEventListener('online', retry);
       GESTURES.forEach((name) => window.removeEventListener(name, unblock, true));
       music.stop();
       ambience.stop();

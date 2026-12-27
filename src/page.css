@@ -1,7 +1,10 @@
-/* Шрифт лежит в модуле, лицензия — public/MarckScript-OFL.txt. */
+/*
+ * Шрифт лежит в модуле, лицензия — public/MarckScript-OFL.txt. Он только сжат в WOFF2:
+ * имя «Marck Script» зарезервировано, поэтому урезанный набор знаков пришлось бы переименовать.
+ */
 @font-face {
   font-family: 'Marck Script STP';
-  src: url('./art/MarckScript.ttf') format('truetype');
+  src: url('./art/MarckScript.woff2') format('woff2');
   font-display: swap;
 }
 
