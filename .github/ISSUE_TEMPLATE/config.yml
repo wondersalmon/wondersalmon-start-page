@@ -1,7 +1,7 @@
 blank_issues_enabled: false
 contact_links:
   - name: Предложить идею
-    url: https://github.com/wondersalmon/wondersalmon-start-page/discussions/new?category=ideas
+    url: https://github.com/wondersalmon/wondersalmon-start-page/discussions/new?category=%D0%B8%D0%B4%D0%B5%D0%B8
     about: Новая функция или улучшение существующей
   - name: Задать вопрос
     url: https://github.com/wondersalmon/wondersalmon-start-page/discussions/new?category=q-a
