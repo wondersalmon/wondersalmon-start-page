@@ -1,3 +1,5 @@
+import { CANVAS, DEFAULT_BLOCK_HEIGHT, fitPlace, MAX_Y, MIN_WIDTH, type Place, placeBelow } from './layout';
+
 export const PRESETS = ['poster', 'desk', 'book', 'column', 'campfire'] as const;
 export const BUTTON_ACTIONS = ['note', 'link'] as const;
 /** Части, которые есть на каждой странице. Лишние мастер скрывает. */
@@ -14,13 +16,6 @@ export const PARTS = [
 ] as const;
 
 /** Поле, на котором стоят блоки. На экране оно целиком масштабируется. */
-export const CANVAS = { width: 1440, height: 720 } as const;
-const MIN_WIDTH = 60;
-/** Столько блока всегда остаётся на поле, чтобы его можно было схватить. */
-const MIN_VISIBLE = 40;
-/** Длинная страница прокручивается, но не бесконечно. */
-const MAX_Y = 5000;
-
 export type Preset = (typeof PRESETS)[number];
 export type Part = (typeof PARTS)[number];
 
@@ -41,6 +36,8 @@ export interface ButtonFields {
   /** Id записи журнала или адрес ссылки. */
   target: string;
 }
+
+export const buttonLabel = ({ label }: ButtonFields): string => label.trim() || 'Кнопка';
 
 interface ExtraBase {
   id: string;
@@ -76,14 +73,6 @@ export type Extra = HeadingExtra | TextExtra | ImageExtra | ButtonExtra | Divide
 export type ExtraKind = Extra['kind'];
 
 /** Место блока на поле. Высота всегда по содержимому. */
-export interface Place {
-  /** Часть страницы или id добавленного блока. */
-  id: string;
-  x: number;
-  y: number;
-  width: number;
-}
-
 export interface ChronicleEntry {
   title: string;
   text: string;
@@ -250,16 +239,6 @@ function parseExtras(value: unknown): Extra[] {
   return extras;
 }
 
-/** Не выпускает блок за поле. */
-export function fitPlace({ id, x, y, width }: Place): Place {
-  return {
-    id,
-    x: Math.round(clamp(x, 0, CANVAS.width - MIN_VISIBLE)),
-    y: Math.round(clamp(y, 0, MAX_Y)),
-    width: Math.round(clamp(width, MIN_WIDTH, CANVAS.width)),
-  };
-}
-
 function parseLayouts(value: unknown, extras: readonly Extra[]): Page['layouts'] {
   const fields = readFields(value);
   const known = new Set<string>([...PARTS, ...extras.map(({ id }) => id)]);
@@ -404,9 +383,6 @@ export function startNextSession(page: Page): void {
   page.story.text = '';
 }
 
-/** Место блока, которому мастер его ещё не выбрал. */
-const defaultPlace = (id: string): Place => ({ id, x: 460, y: 280, width: 520 });
-
 /** Все блоки страницы, которые мастер не скрыл. */
 export const listBlockIds = (page: Page): string[] => [
   ...PARTS.filter((part) => !page.hidden.includes(part)),
@@ -419,15 +395,17 @@ export function listPlaces(page: Page): Place[] | null {
   if (!layout) return null;
   const visible = listBlockIds(page);
   const placed = layout.filter(({ id }) => visible.includes(id));
-  const missing = visible.filter((id) => !placed.some((place) => place.id === id));
-  return [...placed, ...missing.map(defaultPlace)];
+  if (placed.length === visible.length) return placed;
+  const ids = new Set(placed.map(({ id }) => id));
+  const occupied = placed.map((place) => ({ ...place, height: DEFAULT_BLOCK_HEIGHT }));
+  for (const id of visible) {
+    if (ids.has(id)) continue;
+    const place = placeBelow(id, occupied);
+    placed.push(place);
+    occupied.push({ ...place, height: DEFAULT_BLOCK_HEIGHT });
+  }
+  return placed;
 }
-
-/** Порядок чтения своей расстановки на узком экране: сверху вниз, в строке слева направо. */
-export const sortForReading = (places: readonly Place[]): Place[] => {
-  const row = ({ y }: Place): number => Math.round(y / 60);
-  return [...places].sort((a, b) => row(a) - row(b) || a.x - b.x);
-};
 
 /** Ставит блок на место и поднимает его над остальными. */
 export function putPlace(page: Page, place: Place): void {
@@ -464,8 +442,10 @@ export function findProblems(page: Page, notes: readonly NoteLink[]): string[] {
     if (extra.kind === 'image' && !extra.src.trim()) problems.push('Картинка: файл не выбран');
   }
   for (const button of buttons) {
+    const label = button.label.trim();
+    if (!label) problems.push('Кнопка: нет подписи');
     const problem = describeButton(button, notes);
-    if (problem) problems.push(`Кнопка «${button.label || 'без подписи'}»: ${problem}`);
+    if (problem) problems.push(`Кнопка «${label || 'без подписи'}»: ${problem}`);
   }
   return problems;
 }

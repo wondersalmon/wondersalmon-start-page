@@ -25,6 +25,7 @@ const hookId = props.api.hooks.on('actor:updated', () => void (actorChanges.valu
 onUnmounted(() => props.api.hooks.off(hookId));
 
 const shown = computed(() => props.screen.shown.value);
+const isLoading = computed(() => props.screen.isLoading.value);
 const heroes = computed(() => {
   void actorChanges.value;
   return shown.value ? listHeroes(props.api) : [];
@@ -35,13 +36,14 @@ const heroes = computed(() => {
   <!-- Слот сцены лежит под паузой, а страницу читают и на паузе. -->
   <Teleport to="body">
     <section
-      v-if="shown"
+      v-if="shown || isLoading"
       class="stp-screen"
-      :class="{ 'stp-screen--master': screen.isGM }"
-      :aria-label="shown.page.title"
+      :class="{ 'stp-screen--master': screen.isGM, 'stp-screen--loading': isLoading }"
+      :aria-label="shown?.page.title ?? 'Стартовая страница'"
     >
       <!-- Ключ сбрасывает открытый лист и сломанные картинки прошлой страницы. -->
       <PageView
+        v-if="shown"
         :key="shown.page.id"
         :page="shown.page"
         :heroes="heroes"
@@ -50,9 +52,10 @@ const heroes = computed(() => {
         :can-be-ready="!screen.isGM"
         :resolve="(source) => resolveFile(api, source)"
         @note="openNote(api, $event)"
-        @ready="crew.toggleReady"
+        @ready="shown && crew.toggleReady()"
       />
-      <SoundControl v-if="sound.isAudible.value" :sound="sound" />
+      <p v-else role="status">Страница загружается</p>
+      <SoundControl v-if="shown && sound.isAudible.value" :sound="sound" />
     </section>
     <div v-if="shown?.isPreview" class="stp-panel">
       <span>Так страницу увидят игроки</span>
@@ -81,6 +84,13 @@ const heroes = computed(() => {
 .stp-screen--master {
   --stp-top: 46px;
   --stp-inset: var(--stp-top) 24px 190px 76px;
+}
+
+.stp-screen--loading {
+  display: grid;
+  place-items: center;
+  background: #211c17;
+  color: #f4e8d7;
 }
 
 /* На телефоне хотбар VTTG в два ряда. */

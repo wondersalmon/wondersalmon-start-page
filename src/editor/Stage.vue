@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, useTemplateRef } from 'vue';
+import { computed, nextTick, onUnmounted, ref, useTemplateRef } from 'vue';
 
-import { CANVAS, fitPlace, listPlaces, type Page, type Place, putPlace } from '../page';
+import { CANVAS, DEFAULT_BLOCK_HEIGHT, fitPlace, type Place, placeBelow } from '../layout';
+import { listPlaces, type Page, putPlace } from '../page';
 import PageView from '../PageView.vue';
 import type { Status } from '../crew';
 import type { Hero } from '../world';
@@ -37,6 +38,24 @@ function ensureLayout(): void {
 
 const findPlace = (id: string): Place | undefined =>
   listPlaces(page.value)?.find((it) => it.id === id);
+
+async function placeNew(id: string): Promise<void> {
+  const draft = page.value;
+  const { preset } = draft;
+  if (!draft.layouts[preset]) return;
+  await nextTick();
+  if (page.value !== draft || draft.preset !== preset || !view.value || !findPlace(id)) return;
+
+  const heights = new Map(view.value.measure().map((block) => [block.id, block.height]));
+  const blocks = (listPlaces(draft) ?? [])
+    .filter((block) => block.id !== id)
+    .map((block) => ({ ...block, height: heights.get(block.id) || DEFAULT_BLOCK_HEIGHT }));
+  putPlace(draft, placeBelow(id, blocks, heights.get(id) || DEFAULT_BLOCK_HEIGHT));
+  await nextTick();
+  view.value?.scrollToBlock(id);
+}
+
+defineExpose({ placeNew });
 
 let stopDrag = (): void => {};
 onUnmounted(() => stopDrag());

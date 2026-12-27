@@ -1,5 +1,6 @@
 import { shallowRef } from 'vue';
 
+import { createQueue } from './shared/queue';
 import type { PageApi } from './api';
 import { copyPage, createId, type Page, parsePage } from './page';
 
@@ -12,14 +13,8 @@ export function createLibrary(api: PageApi) {
   const unsaved = new Map<string, Page>();
   /** Запись, которая ждала в очереди за удалением, не должна вернуть страницу. */
   const removed = new Set<string>();
-  let queue: Promise<unknown> = Promise.resolve();
-
   /** Обращения к хранилищу по одному: чтение не обгонит запись, а запись — удаление. */
-  function enqueue<Result>(action: () => Promise<Result>): Promise<Result> {
-    const result = queue.then(action);
-    queue = result.catch(() => {});
-    return result;
-  }
+  const { enqueue } = createQueue();
 
   const setPages = (next: Iterable<Page>): void => {
     pages.value = [...next].sort((a, b) => a.title.localeCompare(b.title, 'ru'));

@@ -5,6 +5,7 @@ import seal from './art/seal.webp';
 import type { Status } from './crew';
 import {
   type ButtonFields,
+  buttonLabel,
   describeSession,
   type Extra,
   isPart,
@@ -222,7 +223,7 @@ const columns = computed(() => {
         :href="button.target"
         target="_blank"
         rel="noopener noreferrer"
-        >{{ button.label }}</a
+        >{{ buttonLabel(button) }}</a
       >
       <button
         v-else
@@ -230,7 +231,7 @@ const columns = computed(() => {
         class="stp-button"
         @click="isEditing || emit('note', button.target)"
       >
-        {{ button.label || 'Кнопка' }}
+        {{ buttonLabel(button) }}
       </button>
     </template>
 

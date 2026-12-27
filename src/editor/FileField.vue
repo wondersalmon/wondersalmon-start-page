@@ -14,15 +14,20 @@ const {
 }>();
 const source = defineModel<string>({ required: true });
 const isUploading = ref(false);
+let selection = 0;
 
 async function pick(input: HTMLInputElement): Promise<void> {
   const file = input.files?.[0];
   if (!file) return;
 
-  isUploading.value = true;
-  await upload(file);
-  isUploading.value = false;
   input.value = '';
+  const current = ++selection;
+  isUploading.value = true;
+  try {
+    await upload(file);
+  } finally {
+    if (current === selection) isUploading.value = false;
+  }
 }
 </script>
 
@@ -33,11 +38,10 @@ async function pick(input: HTMLInputElement): Promise<void> {
       <input v-model.trim="source" type="text" placeholder="Файл мира или https://…" />
     </label>
     <label class="stp-upload" :class="{ 'stp-upload--busy': isUploading }">
-      {{ isUploading ? 'Загружаем…' : 'Загрузить файл' }}
+      {{ isUploading ? 'Загружаем… Выбрать другой' : 'Загрузить файл' }}
       <input
         type="file"
         :accept="accept"
-        :disabled="isUploading"
         @change="pick($event.target as HTMLInputElement)"
       />
     </label>

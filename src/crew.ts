@@ -1,6 +1,7 @@
 import { computed, type Ref, shallowRef, watch } from 'vue';
 
 import type { PageApi } from './api';
+import { withCleanups } from './shared/scope';
 
 const READY_KEY = 'vttg-start-page:ready:';
 const BEAT = 20_000;
@@ -124,26 +125,31 @@ export function createCrew(
     if (userId) api.socket.emit('crew:bye', { userId, isGM, ready: null } satisfies Report);
   };
 
-  const unsubscribers = [
-    api.socket.on('crew:hello', (payload) => meet(payload, true)),
-    api.socket.on('crew:here', (payload) => meet(payload, false)),
-    api.socket.on('crew:bye', part),
-    // Ушли на карту: если мастер вернёт страницу, готовность отмечают заново.
-    watch(
-      () => announced.value?.departure?.id,
-      (departure) => {
-        if (!departure || !isReady.value) return;
-        setReady(null);
-        report('crew:here');
-      },
-      // Вкладка могла перезагружаться, пока мастер переводил всех.
-      { flush: 'sync', immediate: true },
-    ),
-  ];
-  const timer = setInterval(beat, BEAT);
-  window.addEventListener('online', greet);
-  window.addEventListener('pagehide', leave);
-  greet();
+  // Ушли на карту: если мастер вернёт страницу, готовность отмечают заново.
+  const readDeparture = () => announced.value?.departure?.id;
+  function resetReady(departure: string | undefined): void {
+    if (!departure || !isReady.value) return;
+    setReady(null);
+    report('crew:here');
+  }
+
+  const stop = withCleanups((onStop) => {
+    // Уборка идёт в обратном порядке: прощаемся после снятия таймера и подписок.
+    onStop(leave);
+    onStop(api.socket.on('crew:hello', (payload) => meet(payload, true)));
+    onStop(api.socket.on('crew:here', (payload) => meet(payload, false)));
+    onStop(api.socket.on('crew:bye', part));
+    onStop(watch(readDeparture, resetReady, { flush: 'sync' }));
+    const timer = setInterval(beat, BEAT);
+    onStop(() => clearInterval(timer));
+    window.addEventListener('online', greet);
+    onStop(() => window.removeEventListener('online', greet));
+    window.addEventListener('pagehide', leave);
+    onStop(() => window.removeEventListener('pagehide', leave));
+    // Вкладка могла перезагружаться, пока мастер переводил всех.
+    resetReady(readDeparture());
+    greet();
+  });
 
   return {
     isReady,
@@ -171,13 +177,7 @@ export function createCrew(
       }
       return status;
     },
-    stop(): void {
-      leave();
-      clearInterval(timer);
-      window.removeEventListener('online', greet);
-      window.removeEventListener('pagehide', leave);
-      unsubscribers.forEach((unsubscribe) => unsubscribe());
-    },
+    stop,
   };
 }
 

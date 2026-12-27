@@ -34,7 +34,8 @@ function refresh(): void {
 
 /** Выбор мастера, сцена из черновика страницы или та, что открыта у мастера сейчас. */
 const sceneId = computed(() => {
-  const draft = props.library.find(published.value?.page.id ?? null);
+  const live = published.value;
+  const draft = live && live.file === announced.value?.file ? props.library.find(live.page.id) : null;
   const choices = [picked.value, draft?.scene, props.api.scene.getCurrentScene()?.id];
   return choices.find((id) => id && scenes.value.some((scene) => scene.id === id)) ?? '';
 });

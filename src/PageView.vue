@@ -13,7 +13,8 @@ import {
 
 import type { Status } from './crew';
 import Flame from './Flame.vue';
-import { CANVAS, isPart, listBlockIds, listPlaces, type Page, type Place, sortForReading } from './page';
+import { CANVAS, type MeasuredPlace, sortForReading } from './layout';
+import { isPart, listBlockIds, listPlaces, type Page } from './page';
 import PartView from './PartView.vue';
 import { renderRichText } from './richText';
 import type { Hero } from './world';
@@ -158,25 +159,31 @@ function closeSheet(): void {
 const focusSheet = (vnode: { el: unknown }) => (vnode.el as HTMLElement).focus();
 
 /** Где сейчас стоят блоки: с этого начинается своя расстановка. */
-function measure(): Place[] {
+function measure(): MeasuredPlace[] {
   const element = canvas.value;
   if (!element) return [];
   const origin = element.getBoundingClientRect();
   const scale = origin.width / CANVAS.width || 1;
   return [...element.querySelectorAll<HTMLElement>('[data-part]')].map((part) => {
-    const box = part.getBoundingClientRect();
+    const box = (part.closest('.stp-box') ?? part).getBoundingClientRect();
     return {
       id: part.dataset.part!,
       x: (box.left - origin.left) / scale,
       y: (box.top - origin.top) / scale,
       // Запас на округление: без него последнее слово уходит на новую строку.
       width: Math.ceil(box.width / scale) + 1,
+      height: Math.ceil(box.height / scale),
     };
   });
 }
 
 defineExpose({
   measure,
+  scrollToBlock(id: string): void {
+    const boxes = canvas.value?.querySelectorAll<HTMLElement>('[data-box]');
+    const target = boxes && Array.from(boxes).find((box) => box.dataset.box === id);
+    target?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  },
   /** Сколько пикселей экрана в одном пикселе поля. */
   getScale: () => (canvas.value?.getBoundingClientRect().width ?? CANVAS.width) / CANVAS.width || 1,
 });

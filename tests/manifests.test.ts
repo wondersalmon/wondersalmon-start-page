@@ -56,9 +56,11 @@ describe('module.json', () => {
   });
 });
 
-it('игроки читают служебную настройку с показанной страницей', () => {
+it('игроки читают служебные настройки с показанной страницей и её правкой', () => {
   expect(manifest.settings).toMatchObject([
     { key: 'published', type: 'string', scope: 'world', playerReadable: true },
+    { key: 'publishedUpdate', type: 'string', scope: 'world', playerReadable: true },
+    { key: 'publishedDeparture', type: 'string', scope: 'world', playerReadable: true },
   ]);
 });
 

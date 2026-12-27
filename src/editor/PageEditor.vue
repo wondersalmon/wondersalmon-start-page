@@ -50,6 +50,7 @@ const { draft, saveState } = props.drafting;
 /** Выделенный блок: рамка в предпросмотре и открытая форма в списке. */
 const selectedId = ref<string | null>(null);
 const side = useTemplateRef<HTMLElement>('side');
+const stage = useTemplateRef<InstanceType<typeof Stage>>('stage');
 const isRemoving = ref(false);
 const isBusy = ref(false);
 
@@ -112,6 +113,7 @@ function addExtra(kind: ExtraKind): void {
   const extra = createExtra(kind);
   draft.value?.extras.push(extra);
   selectedId.value = extra.id;
+  void stage.value?.placeNew(extra.id);
 }
 
 function deleteExtra(id: string): void {
@@ -122,8 +124,10 @@ function deleteExtra(id: string): void {
 
 function togglePart(part: Part, isVisible: boolean): void {
   if (!draft.value) return;
+  const wasHidden = draft.value.hidden.includes(part);
   const rest = draft.value.hidden.filter((it) => it !== part);
   draft.value.hidden = isVisible ? rest : [...rest, part];
+  if (isVisible && wasHidden) void stage.value?.placeNew(part);
 }
 
 function moveExtra(index: number, step: -1 | 1): void {
@@ -163,7 +167,7 @@ const isOutdated = computed(
 );
 
 const publish = (action: 'publish' | 'update', page: Page) =>
-  run('Страница не показана игрокам', () => props.screen[action](copyPage(page)));
+  run('Страница не показана игрокам', () => props.screen[action](page));
 const unpublish = () => run('Страница осталась у игроков', () => props.screen.unpublish());
 
 async function openPreview(page: Page): Promise<void> {
@@ -344,6 +348,7 @@ void run('Страницы не загрузились', async () => {
       <div class="stp-main">
         <Stage
           :key="draft.id"
+          ref="stage"
           v-model="draft"
           v-model:selected="selectedId"
           :heroes="heroes"
@@ -352,7 +357,7 @@ void run('Страницы не загрузились', async () => {
         />
 
         <ul v-if="problems.length > 0" class="stp-problems">
-          <li v-for="problem in problems" :key="problem">{{ problem }}</li>
+          <li v-for="(problem, index) in problems" :key="index">{{ problem }}</li>
         </ul>
 
         <div class="stp-bar">

@@ -20,6 +20,24 @@
       "default": "",
       "scope": "world",
       "playerReadable": true
+    },
+    {
+      "key": "publishedUpdate",
+      "label": "Служебная: правка показанной страницы",
+      "description": "Модуль заполняет её при нажатии «Обновить у игроков».",
+      "type": "string",
+      "default": "",
+      "scope": "world",
+      "playerReadable": true
+    },
+    {
+      "key": "publishedDeparture",
+      "label": "Служебная: перевод на карту",
+      "description": "Модуль заполняет её при переводе игроков и возврате страницы.",
+      "type": "string",
+      "default": "",
+      "scope": "world",
+      "playerReadable": true
     }
   ],
   "client": { "entry": "client.js", "styles": ["styles.css"] }

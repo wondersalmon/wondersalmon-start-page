@@ -69,6 +69,35 @@ describe('кто в сети и кто готов', () => {
     expect(crew.getStatus(['p3'])).toBe('away');
   });
 
+  it.each(['crew:hello', 'crew:bye'])('убирает таймер и подписки при сбое %s', (failed) => {
+    const table = createApi();
+    const announced = shallowRef<Announced>(null);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const sent = vi.spyOn(table.api.socket, 'emit').mockImplementation((event) => {
+      if (event === failed) throw new Error('Нет связи');
+    });
+    const unsubscribe = vi.fn();
+    const { on } = table.api.socket;
+    vi.spyOn(table.api.socket, 'on').mockImplementation((event, handler) => {
+      const stop = on(event, handler);
+      return () => {
+        unsubscribe();
+        stop();
+      };
+    });
+    const start = () => createCrew(table.api as never, announced);
+    if (failed === 'crew:hello') expect(start).toThrow('Нет связи');
+    else expect(start().stop).not.toThrow();
+    expect(unsubscribe).toHaveBeenCalledTimes(3);
+    expect(vi.getTimerCount()).toBe(0);
+    sent.mockClear();
+    window.dispatchEvent(new Event('online'));
+    window.dispatchEvent(new Event('pagehide'));
+    table.receive('crew:hello', say('p2'));
+    vi.advanceTimersByTime(60_000);
+    expect(sent).not.toHaveBeenCalled();
+  });
+
   it('готовность относится к одному показу и переживает перезагрузку', () => {
     const { crew, me, sent, announced } = createPlayer();
     crew.toggleReady();

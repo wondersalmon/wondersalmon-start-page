@@ -1,4 +1,4 @@
-import { effectScope, ref, watch } from 'vue';
+import { effectScope, ref, toRef, watch } from 'vue';
 
 import { reportFailure } from './shared/report';
 import type { PageApi } from './api';
@@ -7,6 +7,16 @@ import { copyPage, createId, type Page } from './page';
 import { FOLDER } from './world';
 
 const SAVE_DELAY = 600;
+
+type FileField = 'background' | 'music' | 'ambience' | { blockId: string };
+
+function fileSource(page: Page | null | undefined, field: FileField) {
+  if (!page) return;
+  if (field === 'background') return toRef(page, 'background');
+  if (typeof field === 'string') return toRef(page.sound, field);
+  const block = page.extras.find(({ id }) => id === field.blockId);
+  if (block?.kind === 'image') return toRef(block, 'src');
+}
 
 /**
  * Страница, которую мастер правит, и её автосохранение. Живёт дольше окна
@@ -18,6 +28,8 @@ export function createDrafting(api: PageApi, library: Library) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   /** Номер правки: по нему видно, что записалась последняя. */
   let revision = 0;
+  let uploadNumber = 0;
+  const uploads = new Map<string, number>();
 
   /** Записывает черновик, если в нём есть несохранённое. */
   async function flush(): Promise<void> {
@@ -74,37 +86,48 @@ export function createDrafting(api: PageApi, library: Library) {
     if (draft.value?.id === pageId) select(library.pages.value[0]?.id ?? null);
   }
 
-  /** Записывает файл туда, откуда начали загрузку, даже если мастер уже ушёл оттуда. */
-  function placeFile(pageId: string, put: (page: Page) => boolean): boolean {
-    const isOpen = draft.value?.id === pageId;
-    const stored = library.find(pageId);
-    const page = isOpen ? draft.value : stored && copyPage(stored);
-    if (!page || !put(page)) return false;
-    if (!isOpen) {
-      library
-        .save(page)
-        .catch((error: unknown) => reportFailure(api, 'Страница не сохранилась', error));
-    }
-    return true;
-  }
-
-  /** Загружает файл в мир и передаёт его путь в `put`. */
+  /** Записывает путь туда, откуда начали загрузку, пока выбор мастера ещё актуален. */
   async function upload(
     file: File,
     pageId: string,
     kind: 'Картинка' | 'Запись',
-    put: (page: Page, source: string) => boolean,
+    field: FileField,
   ): Promise<void> {
+    const currentPage = () => (draft.value?.id === pageId ? draft.value : library.find(pageId));
+    const readSource = () => fileSource(currentPage(), field)?.value;
+    const original = readSource();
+    const key = JSON.stringify([pageId, field]);
+    const number = ++uploadNumber;
+    uploads.set(key, number);
+    let wasEdited = false;
+    const stopWatching = scope.run(() =>
+      watch(readSource, () => void (wasEdited = true), { flush: 'sync' }),
+    );
     // Своё имя: в исходном бывают кириллица и пробелы, а одинаковые затёрли бы друг друга.
     const fallback = kind === 'Картинка' ? 'png' : 'mp3';
     const extension = /\.([a-z\d]{2,5})$/i.exec(file.name)?.[1]?.toLowerCase() ?? fallback;
     try {
       const { relativePath } = await api.assets.upload(FOLDER, `${createId()}.${extension}`, file);
-      if (!placeFile(pageId, (page) => put(page, relativePath))) {
+      const stored = currentPage();
+      const source = fileSource(stored, field);
+      if (!stored || !source) {
         api.notifications.info(`${kind} не понадобилась`, 'Блок или страницу уже удалили');
+      } else if (uploads.get(key) !== number || wasEdited || source.value !== original) {
+        api.notifications.info(`${kind} не понадобилась`, 'Выбран другой файл или адрес');
+      } else if (stored === draft.value) {
+        source.value = relativePath;
+      } else {
+        const page = copyPage(stored);
+        fileSource(page, field)!.value = relativePath;
+        void library.save(page).catch((error: unknown) =>
+          reportFailure(api, 'Страница не сохранилась', error),
+        );
       }
     } catch (error) {
-      reportFailure(api, `${kind} не загрузилась`, error);
+      if (uploads.get(key) === number && !wasEdited) reportFailure(api, `${kind} не загрузилась`, error);
+    } finally {
+      stopWatching?.();
+      if (uploads.get(key) === number) uploads.delete(key);
     }
   }
 
@@ -116,21 +139,9 @@ export function createDrafting(api: PageApi, library: Library) {
     remove,
     /** `blockId` — картинка блока, `null` — фон страницы. */
     uploadImage: (file: File, pageId: string, blockId: string | null) =>
-      upload(file, pageId, 'Картинка', (page, source) => {
-        if (blockId === null) {
-          page.background = source;
-          return true;
-        }
-        const extra = page.extras.find(({ id }) => id === blockId);
-        if (extra?.kind !== 'image') return false;
-        extra.src = source;
-        return true;
-      }),
+      upload(file, pageId, 'Картинка', blockId === null ? 'background' : { blockId }),
     uploadSound: (file: File, pageId: string, field: 'music' | 'ambience') =>
-      upload(file, pageId, 'Запись', (page, source) => {
-        page.sound[field] = source;
-        return true;
-      }),
+      upload(file, pageId, 'Запись', field),
     stop(): void {
       void flush();
       scope.stop();
