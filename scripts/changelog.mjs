@@ -1,4 +1,4 @@
-// Разбор и проверка CHANGELOG.md. Правила — в CONTRIBUTING.md.
+// Разбор и проверка CHANGELOG.md.
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 
