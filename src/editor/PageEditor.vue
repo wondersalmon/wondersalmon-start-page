@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onUnmounted, ref, useTemplateRef, watch } from 'vue';
+import { computed, nextTick, onUnmounted, ref, shallowRef, useTemplateRef, watch } from 'vue';
 
 import { reportFailure } from '../shared/report';
 import type { PageApi } from '../api';
@@ -40,6 +40,8 @@ const selectedId = ref<string | null>(null);
 const side = useTemplateRef<HTMLElement>('side');
 const stage = useTemplateRef<InstanceType<typeof Stage>>('stage');
 const isBusy = ref(false);
+/** Страница из файла ждёт согласия мастера: предпросмотр сразу загрузит файлы с других сайтов. */
+const pendingImport = ref<{ page: Page; foreign: string } | null>(null);
 
 watch(
   () => draft.value?.id,
@@ -77,24 +79,39 @@ const copyDraft = (page: Page) =>
 
 const importPage = (file: File) =>
   run('Файл не прочитан', async () => {
+    pendingImport.value = null;
     const page = readPageFile(await file.text());
     if (!page) {
       props.api.notifications.error('Файл не подошёл', 'Это не страница, сохранённая модулем');
       return;
     }
+    const foreign = listForeign(page);
+    if (foreign.length > 0) pendingImport.value = { page, foreign: foreign.join(', ') };
+    else await createPage(page);
+  });
+const acceptImport = (page: Page) =>
+  run('Страница не создалась', async () => {
     await createPage(page);
+    pendingImport.value = null;
   });
 
+/** Растёт, когда меняется персонаж: портрет мог переехать на другой сайт. */
+const actorChanges = shallowRef(0);
+const hookId = props.api.hooks.on('actor:updated', () => void (actorChanges.value += 1));
+onUnmounted(() => props.api.hooks.off(hookId));
+const heroes = computed(() => {
+  void actorChanges.value;
+  return listHeroes(props.api);
+});
 const problems = computed(() => {
   if (!draft.value) return [];
   const found = findProblems(draft.value, props.api.journal.getNotes());
-  const foreign = listForeign(draft.value);
+  const foreign = listForeign(draft.value, heroes.value);
   if (foreign.length > 0) {
     found.push(`С других сайтов: ${foreign.join(', ')}. Их владельцы увидят IP-адреса игроков`);
   }
   return found;
 });
-const heroes = computed(() => listHeroes(props.api));
 const getStatus = (ownerIds: readonly string[]) => props.crew.getStatus(ownerIds);
 const isPublished = computed(
   () => published.value !== null && published.value.page.id === draft.value?.id,
@@ -134,6 +151,26 @@ void run('Страницы не загрузились', async () => {
       @create="addPage"
       @import="importPage"
     />
+
+    <div v-if="pendingImport" class="stp-live" role="alert">
+      <span>
+        «{{ pendingImport.page.title }}» загружает файлы с других сайтов: {{ pendingImport.foreign }}. Если открыть
+        страницу, их владельцы увидят ваш IP-адрес
+      </span>
+      <div class="stp-bar">
+        <button
+          type="button"
+          class="stp-action"
+          :disabled="isBusy"
+          @click="acceptImport(pendingImport.page)"
+        >
+          Открыть
+        </button>
+        <button type="button" class="stp-action" :disabled="isBusy" @click="pendingImport = null">
+          Не открывать
+        </button>
+      </div>
+    </div>
 
     <p v-if="announced" class="stp-live">
       <span v-if="published">У игроков: «{{ published.page.title }}»</span>

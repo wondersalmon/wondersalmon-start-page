@@ -29,11 +29,17 @@ const keepLocal = (path: string): string => (readOrigin(path) === location.origi
 const isForeign = (source: string): boolean =>
   isWebAddress(source.trim()) && readOrigin(source.trim()) !== location.origin;
 
-/** Что страница загружает с других сайтов. */
-export function listForeign({ background, extras, sound }: Page): string[] {
+/** Что страница загружает с других сайтов. Портреты берутся из мира, поэтому героев передают отдельно. */
+export function listForeign(
+  { background, extras, hidden, sound }: Page,
+  heroes: readonly Hero[] = [],
+): string[] {
   const names: string[] = [];
   if (isForeign(background)) names.push('фон');
   if (extras.some((extra) => extra.kind === 'image' && isForeign(extra.src))) names.push('картинка');
+  if (!hidden.includes('party') && heroes.some(({ portrait }) => isForeign(portrait))) {
+    names.push('портреты героев');
+  }
   if (isForeign(sound.music)) names.push('музыка');
   if (isForeign(sound.ambience)) names.push('фоновый звук');
   return names;

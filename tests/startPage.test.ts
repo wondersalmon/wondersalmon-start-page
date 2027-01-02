@@ -2085,6 +2085,70 @@ it('мастер видит, что загружается с чужих сай�
   expect(listForeign(adventure())).toEqual([]);
 });
 
+it('предупреждает о портретах героев с чужих сайтов, пока блок «Герои» не скрыт', async () => {
+  const table = createTable();
+  table.entities.push({ id: 'a', name: 'Астра', ownerIds: ['p1'], avatar: 'heroes/a.webp' });
+  table.stored.set('page-x', { ...adventure(), id: 'x', hidden: [] });
+  const { editor } = await openEditor(table);
+  expect(editor.text()).not.toContain('С других сайтов');
+
+  // Портрет сменили, пока редактор открыт.
+  table.entities[0] = { ...table.entities[0]!, avatar: 'https://example.com/a.png' };
+  table.emit('actor:updated', table.entities[0]);
+  await flushPromises();
+  expect(editor.get('.stp-problems').text()).toContain('С других сайтов: портреты героев');
+
+  const heroes = [{ id: 'a', name: 'Астра', portrait: 'https://example.com/a.png', ownerIds: [] }];
+  expect(listForeign({ ...adventure(), hidden: ['party'] }, heroes)).toEqual([]);
+  expect(listForeign({ ...adventure(), hidden: [] }, [{ ...heroes[0]!, portrait: '/world/a.png' }])).toEqual([]);
+});
+
+describe('страница из файла', () => {
+  async function importFile(page: Page) {
+    const table = createTable();
+    const opened = await openEditor(table);
+    const input = opened.editor.get<HTMLInputElement>('input[accept=".json,application/json"]');
+    const choose = async (text: string) => {
+      Object.defineProperty(input.element, 'files', { configurable: true, value: [new File([text], 'page.json')] });
+      await input.trigger('change');
+      await flushPromises();
+    };
+    await choose(JSON.stringify(page));
+    return { ...opened, table, choose };
+  }
+  const foreignPage = (): Page => ({ ...adventure(), background: 'https://example.com/a.png' });
+
+  it('с чужими файлами не сохраняется и не рисуется до согласия мастера', async () => {
+    const { editor, press, table } = await importFile(foreignPage());
+    expect(editor.get('[role="alert"]').text()).toContain('с других сайтов: фон');
+    expect(editor.html()).not.toContain('example.com');
+    expect(table.stored.size).toBe(0);
+
+    await press('Открыть');
+    expect(editor.find('[role="alert"]').exists()).toBe(false);
+    expect(editor.html()).toContain('example.com');
+    expect(table.stored.size).toBe(1);
+  });
+
+  it('после отказа или выбора другого файла не открывается', async () => {
+    const { editor, press, table, choose } = await importFile(foreignPage());
+    await press('Не открывать');
+    expect(editor.find('[role="alert"]').exists()).toBe(false);
+    expect(table.stored.size).toBe(0);
+
+    await choose(JSON.stringify(foreignPage()));
+    await choose('мусор');
+    expect(editor.find('[role="alert"]').exists()).toBe(false);
+    expect(table.stored.size).toBe(0);
+  });
+
+  it('без чужих файлов открывается сразу', async () => {
+    const { editor, table } = await importFile(adventure());
+    expect(editor.find('[role="alert"]').exists()).toBe(false);
+    expect(table.stored.size).toBe(1);
+  });
+});
+
 it('после выключения ничего не остаётся', async () => {
   const table = createTable({ isGM: false, settings: { published: publishedAs(adventure()) } });
   await start(table);
