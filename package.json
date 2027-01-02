@@ -1,6 +1,6 @@
 {
   "name": "wondersalmon-start-page",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "description": "«Стартовые страницы»: модуль для виртуального стола VTTG",
   "type": "module",
